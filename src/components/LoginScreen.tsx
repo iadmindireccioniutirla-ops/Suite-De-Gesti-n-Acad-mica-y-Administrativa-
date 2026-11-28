@@ -53,7 +53,7 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
   };
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-slate-100 px-4 py-10">
+    <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-[#450a0a] via-[#8B0000] to-[#7f1d1d] px-4 py-10">
       <section className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-900/5">
         <div className="bg-[#8B0000] px-8 py-8 text-center text-white">
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-white p-2">
