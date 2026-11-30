@@ -13,3 +13,37 @@ services:
         value: 24.19.0
       - key: NODE_ENV
         value: production
+      - key: AUTH_SESSION_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        value: iadmindireccioniutirla@gmail.com
+      - key: DIRECTION_COORDINATION_EMAILS
+        value: iadmindireccioniutirla@gmail.com
+      - key: CONTROL_STUDIES_EMAILS
+        value: iacontroldeestudios@gmail.com
+      - key: SECRETARIAT_EMAILS
+        value: iasecretariaiutirlag@gmail.com
+      - key: DIRECTION_MAILBOX_EMAIL
+        value: iadmindireccioniutirla@gmail.com
+      - key: CONTROL_STUDIES_MAILBOX_EMAIL
+        value: iacontroldeestudios@gmail.com
+      - key: SECRETARIAT_MAILBOX_EMAIL
+        value: iasecretariaiutirlag@gmail.com
+      - key: GMAIL_OAUTH_CLIENT_ID
+        sync: false
+      - key: GMAIL_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_OAUTH_REDIRECT_URI
+        sync: false
+      - key: GMAIL_TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: VITE_FIREBASE_API_KEY
+        value: AIzaSyDev9wGncbMxbbKzZrYIqLhoHlcPYviwA
+      - key: VITE_FIREBASE_AUTH_DOMAIN
+        value: suitegestion-academica-iutirla.firebaseapp.com
+      - key: VITE_FIREBASE_PROJECT_ID
+        value: suitegestion-academica-iutirla
+      - key: VITE_FIREBASE_APP_ID
+        value: 1:155284910535:web:518cc4b4dd8468eb93e9e2

@@ -1,9 +1,17 @@
+export type WorkspaceRole =
+  | 'direction'
+  | 'coordination'
+  | 'control-studies'
+  | 'secretariat';
+
 export type ModuleId =
   | 'dashboard'
   | 'documents'
   | 'schedules'
   | 'bulletin'
   | 'control-studies'
+  | 'secretariat'
+  | 'mail'
   | 'assistant';
 
 export type Specialty =
@@ -71,6 +79,15 @@ export interface OfficialDocumentDraft {
   signerName: string;
   signerRole: string;
   isConfidential: boolean;
+  recipientEmail?: string;
+}
+
+export interface MailComposeDraft {
+  to?: string;
+  subject?: string;
+  message?: string;
+  documentTitle?: string;
+  documentContent?: string;
 }
 
 export interface CalendarMilestone {

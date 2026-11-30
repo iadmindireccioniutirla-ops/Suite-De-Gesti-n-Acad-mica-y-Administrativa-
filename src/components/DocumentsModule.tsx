@@ -5,15 +5,17 @@ import {
   FileCheck2,
   Printer,
   RotateCcw,
+  Send,
   ShieldAlert,
 } from 'lucide-react';
 import { DOCUMENT_TEMPLATES } from '../data/initialData';
-import type { DocumentType, OfficialDocumentDraft } from '../types/academic';
+import type { DocumentType, MailComposeDraft, OfficialDocumentDraft } from '../types/academic';
 import { InstitutionalLogo } from './InstitutionalMedia';
 
 interface DocumentsModuleProps {
   draft: OfficialDocumentDraft;
   onChangeDraft: (next: OfficialDocumentDraft) => void;
+  onSendDocument: (draft: MailComposeDraft) => void;
 }
 
 const DOC_TYPES: DocumentType[] = [
@@ -25,7 +27,7 @@ const DOC_TYPES: DocumentType[] = [
   'Comunicado',
 ];
 
-export function DocumentsModule({ draft, onChangeDraft }: DocumentsModuleProps) {
+export function DocumentsModule({ draft, onChangeDraft, onSendDocument }: DocumentsModuleProps) {
   const [copied, setCopied] = useState(false);
 
   const handleSelectDocType = (docType: DocumentType) => {
@@ -33,6 +35,7 @@ export function DocumentsModule({ draft, onChangeDraft }: DocumentsModuleProps) 
     onChangeDraft({
       ...template,
       cityAndDate: draft.cityAndDate || 'Puerto Ordaz, Estado Bolívar, [FECHA]',
+      recipientEmail: draft.recipientEmail ?? '',
     });
   };
 
@@ -53,6 +56,7 @@ export function DocumentsModule({ draft, onChangeDraft }: DocumentsModuleProps) 
     onChangeDraft({
       ...template,
       cityAndDate: 'Puerto Ordaz, Estado Bolívar, [FECHA]',
+      recipientEmail: draft.recipientEmail ?? '',
     });
   };
 
@@ -149,6 +153,22 @@ export function DocumentsModule({ draft, onChangeDraft }: DocumentsModuleProps) 
           >
             <Printer className="w-3.5 h-3.5" />
             Imprimir / Exportar PDF
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onSendDocument({
+                to: draft.recipientEmail ?? '',
+                subject: (draft.subject || draft.docType).slice(0, 180),
+                message: 'Adjunto el documento institucional en formato PDF.',
+                documentTitle: `${draft.docType} ${draft.correlative}`.trim().slice(0, 160),
+                documentContent: buildPlainTextDocument(),
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-[#8B0000] bg-white border border-[#8B0000]/30 rounded-lg hover:bg-[#8B0000]/5 transition-colors whitespace-nowrap"
+          >
+            <Send className="w-3.5 h-3.5" />
+            Enviar por correo
           </button>
         </div>
       </div>
@@ -254,6 +274,19 @@ export function DocumentsModule({ draft, onChangeDraft }: DocumentsModuleProps) 
               type="text"
               value={draft.recipient}
               onChange={(e) => onChangeDraft({ ...draft, recipient: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#8B0000]/20 focus:border-[#8B0000]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Correo electrónico del destinatario
+            </label>
+            <input
+              type="email"
+              value={draft.recipientEmail ?? ''}
+              onChange={(e) => onChangeDraft({ ...draft, recipientEmail: e.target.value })}
+              placeholder="persona@correo.com"
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#8B0000]/20 focus:border-[#8B0000]"
             />
           </div>

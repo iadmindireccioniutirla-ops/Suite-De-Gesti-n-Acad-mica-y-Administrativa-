@@ -61,8 +61,10 @@ automático desde `main`. Para publicarlo:
 La configuración usa el plan gratuito, pensado para pruebas y demostraciones,
 no para operación institucional: Render suspende el servicio tras 15 minutos sin
 tráfico y el siguiente acceso puede tardar alrededor de un minuto. Además, el
-sistema de archivos del servicio no es persistente. Los datos actuales de la
-suite se guardan en el navegador de cada usuario, no en Render.
+sistema de archivos del servicio no es persistente. Los módulos existentes de
+Dirección y Coordinación conservan sus datos en el navegador; los registros de
+Control de Estudios se guardan en Firebase cuando se configura como se indica
+más abajo.
 Durante ese inicio puede aparecer una pantalla temporal de Render en lugar de
 la suite; espera a que termine y vuelve a enviar la consulta si el chat no pudo
 conectarse.
@@ -108,18 +110,95 @@ ID y el API Token se configuran como `CLOUDFLARE_ACCOUNT_ID` y
 `CLOUDFLARE_API_TOKEN`. No incluyas credenciales en el código fuente ni en
 variables `VITE_*`, que pueden quedar expuestas en el navegador.
 
-## Inicio de sesión institucional
+## Inicio de sesión y datos de Control de Estudios
 
-La suite requiere una sesión para mostrar sus módulos y el servidor también
-protege el endpoint del asistente. En Render, configura estas variables en
-**Environment**:
+La suite requiere una sesión y el servidor valida los permisos en cada endpoint.
+Para habilitar Google Sign-In, crea o selecciona un proyecto Firebase, activa
+Google como proveedor de Authentication y autoriza el dominio de la suite. En
+Render, configura estas variables:
 
 - `ADMIN_EMAIL`: `iadmindireccioniutirla@gmail.com`
-- `ADMIN_PASSWORD`: una contraseña nueva y exclusiva, guardada como secreto
-- `AUTH_SESSION_SECRET`: genera un valor aleatorio de al menos 32 caracteres y
-  guárdalo como secreto
+- `AUTH_SESSION_SECRET`: valor aleatorio de al menos 32 caracteres, como secreto
+- `DIRECTION_COORDINATION_EMAILS`: correos autorizados para Dirección y Coordinación
+- `CONTROL_STUDIES_EMAILS`: `iacontroldeestudios@gmail.com`
+- `SECRETARIAT_EMAILS`: `iasecretariaiutirlag@gmail.com`
+- `FIREBASE_SERVICE_ACCOUNT_JSON`: JSON completo de una cuenta de servicio, como secreto
+- `FIREBASE_DATABASE_ID`: identificador de la base Firestore (opcional; usa `(default)` si se omite)
+- `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`,
+  `VITE_FIREBASE_PROJECT_ID` y `VITE_FIREBASE_APP_ID`: configuración de la app
+  web Firebase; deben pertenecer al mismo proyecto de la cuenta de servicio
 
-No reutilices contraseñas que hayas compartido en chats ni las incluyas en
-GitHub. La sesión vence a las 12 horas. Los datos de la suite siguen guardándose
-localmente en el navegador; el inicio de sesión no cifra esos datos ni protege
-el equipo compartido de otros usuarios con acceso al mismo perfil del navegador.
+La cuenta de servicio, Firestore y la app web deben pertenecer al mismo proyecto
+Firebase; concede a la cuenta de servicio acceso solo a los recursos que la
+suite necesita. No incluyas la cuenta de servicio ni otras claves privadas en
+variables `VITE_*`. La suite está configurada actualmente para usar Firestore;
+no configures Storage ni habilites facturación mientras se mantenga el objetivo
+de costo cero.
+
+La configuración web de Firebase se incluye en el cliente y no es una
+credencial privada; aun así, protege los datos mediante Authentication y las
+reglas de Firestore. Omite `FIREBASE_DATABASE_ID` para usar la base `(default)`.
+
+La cuenta indicada por `ADMIN_EMAIL` tiene acceso a las cuatro áreas y conserva
+el acceso heredado por contraseña si `ADMIN_PASSWORD` está configurada como
+secreto. Las demás cuentas deben autenticarse con Google y estar incluidas en
+la lista correspondiente. La sesión de la suite vence a las 12 horas; los
+permisos se vuelven a contrastar con las listas configuradas en cada operación.
+
+Los registros de asistencia, permisos y pagos de Control de Estudios usan
+Firestore. Para evitar costos, la carga y el almacenamiento de comprobantes de
+pago están temporalmente desactivados; los pagos se guardan en revisión sin
+adjuntar imágenes. Los archivos `firestore.rules` y `storage.rules` deniegan el
+acceso directo desde clientes; el servidor usa el SDK Admin, que opera con la
+cuenta de servicio. Publica las reglas de Firestore desde Firebase Console antes
+de usar datos reales y confirma que el proyecto no es compartido con otra
+aplicación que requiera acceso directo. Los demás módulos aún usan
+almacenamiento local del navegador y no son datos compartidos entre cuentas.
+
+## Correo institucional
+
+El módulo **Correo Institucional** permite consultar hasta 25 mensajes recientes
+de la bandeja del área activa, leerlos y responder dentro del mismo hilo, además
+de redactar correos nuevos. Los documentos oficiales se pueden enviar como PDF
+generado desde el módulo de documentos; desde cualquier área también se puede
+adjuntar un PDF local de hasta 6 MB o redactar contenido para generar uno. El
+usuario confirma destinatario, mensaje y archivo antes de enviar. Dirección y
+Coordinación usan `iadmindireccioniutirla@gmail.com`; Control de Estudios usa
+`iacontroldeestudios@gmail.com`; Secretaría usa
+`iasecretariaiutirlag@gmail.com`.
+
+**Aviso de privacidad:** el permiso OAuth `gmail.readonly` puede leer mensajes
+del buzón completo, aunque la interfaz solo presenta la bandeja de entrada
+reciente. La suite no elimina mensajes ni los marca como leídos. Conecta solo
+las cuentas institucionales dedicadas a estas áreas, no un buzón personal.
+
+Para habilitarlo:
+
+1. En el proyecto de Google Cloud asociado a las cuentas, habilita **Gmail API**
+   y configura una pantalla de consentimiento OAuth.
+2. Registra los permisos `openid`, `email`,
+   `https://www.googleapis.com/auth/gmail.readonly` y
+   `https://www.googleapis.com/auth/gmail.send`. Mientras la aplicación esté en
+   pruebas, agrega cada cuenta institucional como usuario de prueba. Google
+   puede exigir verificación de la aplicación y una evaluación de seguridad
+   para publicar el acceso a Gmail; en modo de pruebas los permisos de
+   renovación pueden caducar a los 7 días.
+3. Crea un cliente OAuth de tipo **Aplicación web**. Agrega como URI de
+   redirección autorizada el valor exacto que configurarás en
+   `GMAIL_OAUTH_REDIRECT_URI`, por ejemplo
+   `https://<dominio-de-render>/api/mail/oauth/callback`.
+4. Guarda en Render, como secretos, `GMAIL_OAUTH_CLIENT_ID`,
+   `GMAIL_OAUTH_CLIENT_SECRET`, `GMAIL_OAUTH_REDIRECT_URI` y
+   `GMAIL_TOKEN_ENCRYPTION_KEY`. Genera esta última localmente con
+   `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`;
+   debe conservarse estable para descifrar las autorizaciones ya guardadas.
+5. Verifica los correos de `DIRECTION_MAILBOX_EMAIL`,
+   `CONTROL_STUDIES_MAILBOX_EMAIL` y `SECRETARIAT_MAILBOX_EMAIL` en Render.
+   Inicia sesión en cada área, abre **Correo Institucional**, pulsa **Conectar
+   con Google** y autoriza exactamente la cuenta que aparece en pantalla.
+
+Los tokens de renovación OAuth se cifran con AES-256-GCM antes de guardarse en
+Firestore; las claves OAuth y de cifrado no se entregan al navegador ni se
+guardan en el repositorio. La bandeja solo consulta mensajes: no los elimina ni
+los marca como leídos. No despliegues ni uses correspondencia real hasta
+completar la verificación de Google y la configuración de secretos en Render.

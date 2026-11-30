@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { signOut } from 'firebase/auth';
 import {
   CalendarDays,
   ClipboardList,
@@ -6,6 +7,7 @@ import {
   FileText,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   RotateCcw,
   Sparkles,
@@ -17,8 +19,10 @@ import { DashboardModule } from './components/DashboardModule';
 import { DocumentsModule } from './components/DocumentsModule';
 import { ControlStudiesModule } from './components/ControlStudiesModule';
 import { InstitutionalLogo } from './components/InstitutionalMedia';
+import { InstitutionalMailModule } from './components/InstitutionalMailModule';
 import { LoginScreen } from './components/LoginScreen';
 import { SchedulesModule } from './components/SchedulesModule';
+import { firebaseAuth } from './firebaseAuth';
 import {
   DEFAULT_QUARTER,
   DOCUMENT_TEMPLATES,
@@ -32,10 +36,12 @@ import type {
   CalendarMilestone,
   ChatMessage,
   ModuleId,
+  MailComposeDraft,
   OfficialDocumentDraft,
   ScheduleEntry,
   Specialty,
   StudentProcedure,
+  WorkspaceRole,
 } from './types/academic';
 import { detectScheduleConflicts } from './utils/scheduleConflicts';
 
@@ -65,20 +71,46 @@ interface AuthSessionResponse {
   authenticated?: boolean;
   email?: string;
   expiresAt?: number;
+  roles?: WorkspaceRole[];
   error?: string;
 }
+
+const WORKSPACES: Array<{ id: WorkspaceRole; label: string }> = [
+  { id: 'direction', label: 'Dirección' },
+  { id: 'coordination', label: 'Coordinación' },
+  { id: 'control-studies', label: 'Control de Estudios' },
+  { id: 'secretariat', label: 'Secretaría' },
+];
 
 const NAV_ITEMS: Array<{
   id: ModuleId;
   label: string;
   icon: typeof LayoutDashboard;
+  workspaces: WorkspaceRole[];
 }> = [
-  { id: 'dashboard', label: 'Panel Principal', icon: LayoutDashboard },
-  { id: 'documents', label: 'Documentos Oficiales', icon: FileText },
-  { id: 'schedules', label: 'Horarios y Carga', icon: Clock },
-  { id: 'bulletin', label: 'Cartelera y Trámites', icon: CalendarDays },
-  { id: 'control-studies', label: 'Control de Estudios', icon: ClipboardList },
-  { id: 'assistant', label: 'Asistente IA', icon: Sparkles },
+  { id: 'dashboard', label: 'Panel Principal', icon: LayoutDashboard, workspaces: ['direction'] },
+  { id: 'documents', label: 'Documentos Oficiales', icon: FileText, workspaces: ['direction'] },
+  {
+    id: 'mail',
+    label: 'Correo Institucional',
+    icon: Mail,
+    workspaces: ['direction', 'coordination', 'control-studies', 'secretariat'],
+  },
+  { id: 'schedules', label: 'Horarios y Carga', icon: Clock, workspaces: ['coordination'] },
+  { id: 'bulletin', label: 'Cartelera y Trámites', icon: CalendarDays, workspaces: ['coordination'] },
+  {
+    id: 'control-studies',
+    label: 'Control de Estudios',
+    icon: ClipboardList,
+    workspaces: ['control-studies'],
+  },
+  { id: 'secretariat', label: 'Secretaría', icon: FileText, workspaces: ['secretariat'] },
+  {
+    id: 'assistant',
+    label: 'Asistente IA',
+    icon: Sparkles,
+    workspaces: ['direction', 'coordination', 'control-studies'],
+  },
 ];
 
 export default function App() {
@@ -87,10 +119,13 @@ export default function App() {
   );
   const [authEmail, setAuthEmail] = useState('');
   const [authExpiresAt, setAuthExpiresAt] = useState(0);
+  const [authRoles, setAuthRoles] = useState<WorkspaceRole[]>([]);
+  const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceRole>('direction');
   const [loginMessage, setLoginMessage] = useState<string | null>(null);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mailDraft, setMailDraft] = useState<MailComposeDraft | null>(null);
 
   const [schedules, setSchedules] = useState<ScheduleEntry[]>(() =>
     readStorage(STORAGE_KEYS.schedules, INITIAL_SCHEDULES),
@@ -124,12 +159,24 @@ export default function App() {
         }
 
         const data = (await response.json()) as AuthSessionResponse;
-        if (!response.ok || !data.authenticated || !data.email || !data.expiresAt) {
+        if (
+          !response.ok ||
+          !data.authenticated ||
+          !data.email ||
+          !data.expiresAt ||
+          !Array.isArray(data.roles) ||
+          data.roles.length === 0
+        ) {
           throw new Error(data.error || 'No se pudo verificar el acceso institucional.');
         }
 
+        const firstWorkspace = data.roles.includes('direction') ? 'direction' : data.roles[0];
+        const firstModule = NAV_ITEMS.find((item) => item.workspaces.includes(firstWorkspace))?.id;
         setAuthEmail(data.email);
         setAuthExpiresAt(data.expiresAt);
+        setAuthRoles(data.roles);
+        setActiveWorkspace(firstWorkspace);
+        if (firstModule) setActiveModule(firstModule);
         setAuthStatus('authenticated');
         setLoginMessage(null);
       } catch (error: unknown) {
@@ -150,12 +197,33 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('mailStatus')) return;
+    const requestedWorkspace = WORKSPACES.find(
+      (workspace) => workspace.id === url.searchParams.get('workspace'),
+    );
+    if (requestedWorkspace && authRoles.includes(requestedWorkspace.id)) {
+      setActiveWorkspace(requestedWorkspace.id);
+    }
+    setActiveModule('mail');
+  }, [authStatus, authRoles]);
+
+  useEffect(() => {
     if (authStatus !== 'authenticated' || !authExpiresAt) return;
     const expiresIn = Math.max(0, authExpiresAt - Date.now());
     const timeout = window.setTimeout(() => {
+      if (firebaseAuth) {
+        void signOut(firebaseAuth).catch(() => {
+          setLoginMessage(
+            'La sesión venció, pero no se pudo cerrar la sesión local de Google. Cierre esta ventana antes de volver a intentarlo.',
+          );
+        });
+      }
       setChatMessages([]);
       setAuthEmail('');
       setAuthExpiresAt(0);
+      setAuthRoles([]);
       setLoginMessage('La sesión venció. Inicie sesión nuevamente.');
       setAuthStatus('logged-out');
     }, expiresIn);
@@ -211,17 +279,31 @@ export default function App() {
   }, [schedules, conflicts.length, notices.length]);
 
   const handleNavigate = (module: ModuleId) => {
+    const item = NAV_ITEMS.find((navItem) => navItem.id === module);
+    const targetWorkspace =
+      module === 'mail' && authRoles.includes(activeWorkspace)
+        ? activeWorkspace
+        : item?.workspaces.find((workspace) => authRoles.includes(workspace));
+    if (!item || !targetWorkspace) return;
     if (module !== 'schedules') {
       setScheduleSpecialtyFilter('Todas');
     }
+    setActiveWorkspace(targetWorkspace);
     setActiveModule(module);
+    setMobileMenuOpen(false);
+  };
+
+  const handleWorkspaceChange = (workspace: WorkspaceRole) => {
+    if (!authRoles.includes(workspace)) return;
+    setActiveWorkspace(workspace);
+    const firstModule = NAV_ITEMS.find((item) => item.workspaces.includes(workspace))?.id;
+    if (firstModule) setActiveModule(firstModule);
     setMobileMenuOpen(false);
   };
 
   const handleInspectSpecialtySchedule = (specialty: Specialty) => {
     setScheduleSpecialtyFilter(specialty);
-    setActiveModule('schedules');
-    setMobileMenuOpen(false);
+    handleNavigate('schedules');
   };
 
   const handleAddSchedule = (entry: Omit<ScheduleEntry, 'id'>) => {
@@ -274,7 +356,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
       signerRole: 'Dirección / Coordinación Académica — Extensión Puerto Ordaz',
       isConfidential: false,
     });
-    setActiveModule('documents');
+    handleNavigate('documents');
   };
 
   const handleSendAssistantDraft = (partial: Partial<OfficialDocumentDraft>) => {
@@ -283,7 +365,13 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
       ...partial,
       cityAndDate: prev.cityAndDate || 'Puerto Ordaz, Estado Bolívar, [FECHA]',
     }));
-    setActiveModule('documents');
+    handleNavigate('documents');
+  };
+
+  const handleSendDocument = (draft: MailComposeDraft) => {
+    setMailDraft(draft);
+    setActiveModule('mail');
+    setMobileMenuOpen(false);
   };
 
   const handleResetWorkspaceData = () => {
@@ -293,9 +381,14 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
     setDocDraft(DEFAULT_DRAFT);
   };
 
-  const handleAuthenticated = (email: string, expiresAt: number) => {
+  const handleAuthenticated = (email: string, expiresAt: number, roles: WorkspaceRole[]) => {
+    const firstWorkspace = roles.includes('direction') ? 'direction' : roles[0];
+    const firstModule = NAV_ITEMS.find((item) => item.workspaces.includes(firstWorkspace))?.id;
     setAuthEmail(email);
     setAuthExpiresAt(expiresAt);
+    setAuthRoles(roles);
+    setActiveWorkspace(firstWorkspace);
+    if (firstModule) setActiveModule(firstModule);
     setLoginMessage(null);
     setLogoutError(null);
     setAuthStatus('authenticated');
@@ -303,6 +396,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
 
   const handleLogout = async () => {
     setLogoutError(null);
+    let googleSignOutWarning: string | null = null;
     try {
       const response = await fetch('/api/auth/logout', {
         method: 'POST',
@@ -312,10 +406,19 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
       if (!response.ok) {
         throw new Error('El servidor no pudo cerrar la sesión.');
       }
+      if (firebaseAuth) {
+        try {
+          await signOut(firebaseAuth);
+        } catch {
+          googleSignOutWarning =
+            'La sesión de la suite se cerró, pero no se pudo cerrar la sesión local de Google.';
+        }
+      }
       setChatMessages([]);
       setAuthEmail('');
       setAuthExpiresAt(0);
-      setLoginMessage(null);
+      setAuthRoles([]);
+      setLoginMessage(googleSignOutWarning);
       setAuthStatus('logged-out');
     } catch (error: unknown) {
       setLogoutError(
@@ -370,7 +473,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
                   IUTIRLA · Puerto Ordaz
                 </p>
                 <p className="text-[11px] text-slate-500 truncate">
-                  Dirección y Coordinación
+                  {WORKSPACES.find((workspace) => workspace.id === activeWorkspace)?.label}
                 </p>
               </div>
             </div>
@@ -384,9 +487,39 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             </button>
           </div>
 
+          {authRoles.length > 1 && (
+            <label className="px-3 pt-3 sm:hidden">
+              <span className="mb-1 block text-[11px] font-medium text-slate-500">
+                Cambiar área
+              </span>
+              <select
+                value={activeWorkspace}
+                onChange={(event) => {
+                  const selectedWorkspace = WORKSPACES.find(
+                    (workspace) => workspace.id === event.target.value,
+                  );
+                  if (selectedWorkspace) handleWorkspaceChange(selectedWorkspace.id);
+                }}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700"
+              >
+                {WORKSPACES.filter((workspace) => authRoles.includes(workspace.id)).map(
+                  (workspace) => (
+                    <option key={workspace.id} value={workspace.id}>
+                      {workspace.label}
+                    </option>
+                  ),
+                )}
+              </select>
+            </label>
+          )}
+
           {/* Navegación Principal */}
           <nav className="p-3 space-y-1 overflow-y-auto" aria-label="Módulos del sistema">
-            {NAV_ITEMS.map((item) => {
+            {NAV_ITEMS.filter(
+              (item) =>
+                item.workspaces.includes(activeWorkspace) &&
+                item.workspaces.some((workspace) => authRoles.includes(workspace)),
+            ).map((item) => {
               const Icon = item.icon;
               const isActive = activeModule === item.id;
               return (
@@ -469,6 +602,23 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
           </div>
 
           <div className="flex items-center gap-4 shrink-0">
+            <div className="hidden sm:flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+              {WORKSPACES.filter((workspace) => authRoles.includes(workspace.id)).map((workspace) => (
+                <button
+                  key={workspace.id}
+                  type="button"
+                  onClick={() => handleWorkspaceChange(workspace.id)}
+                  aria-pressed={activeWorkspace === workspace.id}
+                  className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                    activeWorkspace === workspace.id
+                      ? 'bg-white text-[#8B0000] shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {workspace.label}
+                </button>
+              ))}
+            </div>
             <span className="hidden md:inline text-xs font-mono text-slate-500 whitespace-nowrap">
               {DEFAULT_QUARTER}
             </span>
@@ -518,7 +668,19 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
           )}
 
           {activeModule === 'documents' && (
-            <DocumentsModule draft={docDraft} onChangeDraft={setDocDraft} />
+            <DocumentsModule
+              draft={docDraft}
+              onChangeDraft={setDocDraft}
+              onSendDocument={handleSendDocument}
+            />
+          )}
+
+          {activeModule === 'mail' && (
+            <InstitutionalMailModule
+              workspace={activeWorkspace}
+              initialDraft={mailDraft}
+              onConsumeDraft={() => setMailDraft(null)}
+            />
           )}
 
           {activeModule === 'schedules' && (
@@ -547,6 +709,17 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
 
           {activeModule === 'control-studies' && (
             <ControlStudiesModule onNavigate={handleNavigate} />
+          )}
+
+          {activeModule === 'secretariat' && (
+            <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-6">
+              <h2 className="text-xl font-semibold text-slate-900">Panel de Secretaría</h2>
+              <p className="text-sm leading-relaxed text-slate-600">
+                El espacio ya está separado y restringido a las cuentas autorizadas.
+                Las funciones de Secretaría se incorporarán cuando recibamos sus
+                requerimientos y materiales institucionales.
+              </p>
+            </section>
           )}
 
           {activeModule === 'assistant' && (

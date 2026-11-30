@@ -1,19 +1,23 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { AlertCircle, LoaderCircle, LockKeyhole, Mail } from 'lucide-react';
+import { GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
 import { InstitutionalLogo } from './InstitutionalMedia';
+import { firebaseAuth } from '../firebaseAuth';
+import type { WorkspaceRole } from '../types/academic';
 
 const INSTITUTIONAL_EMAIL = 'iadmindireccioniutirla@gmail.com';
 
 interface LoginScreenProps {
   initialError?: string | null;
-  onAuthenticated: (email: string, expiresAt: number) => void;
+  onAuthenticated: (email: string, expiresAt: number, roles: WorkspaceRole[]) => void;
 }
 
 interface LoginResponse {
   authenticated?: boolean;
   email?: string;
   expiresAt?: number;
+  roles?: WorkspaceRole[];
   error?: string;
 }
 
@@ -22,6 +26,7 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(initialError ?? null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -38,17 +43,83 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
       });
       const data = (await response.json()) as LoginResponse;
 
-      if (!response.ok || !data.authenticated || !data.email || !data.expiresAt) {
+      if (
+        !response.ok ||
+        !data.authenticated ||
+        !data.email ||
+        !data.expiresAt ||
+        !Array.isArray(data.roles) ||
+        data.roles.length === 0
+      ) {
         setError(data.error || 'No se pudo iniciar sesión. Intente nuevamente.');
         return;
       }
 
       setPassword('');
-      onAuthenticated(data.email, data.expiresAt);
+      onAuthenticated(data.email, data.expiresAt, data.roles);
     } catch {
       setError('No se pudo conectar con el servidor. Verifique la conexión e intente nuevamente.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    if (!firebaseAuth) {
+      setError('El acceso Google aún no está configurado. Use el acceso institucional disponible.');
+      return;
+    }
+
+    setError(null);
+    setIsGoogleSubmitting(true);
+    let googleSessionEstablished = false;
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const credential = await signInWithPopup(firebaseAuth, provider);
+      googleSessionEstablished = true;
+      const idToken = await credential.user.getIdToken();
+      const response = await fetch('/api/auth/google', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body: JSON.stringify({ idToken }),
+      });
+      const data = (await response.json()) as LoginResponse;
+
+      if (
+        !response.ok ||
+        !data.authenticated ||
+        !data.email ||
+        !data.expiresAt ||
+        !Array.isArray(data.roles) ||
+        data.roles.length === 0
+      ) {
+        await signOut(firebaseAuth);
+        setError(data.error || 'Esta cuenta no tiene acceso autorizado a la suite.');
+        return;
+      }
+
+      onAuthenticated(data.email, data.expiresAt, data.roles);
+    } catch (loginError: unknown) {
+      if (googleSessionEstablished) {
+        try {
+          await signOut(firebaseAuth);
+        } catch {
+          setError(
+            'No se pudo completar el acceso ni cerrar la sesión local de Google. Cierre esta ventana antes de volver a intentarlo.',
+          );
+          return;
+        }
+      }
+      setError(
+        loginError instanceof Error
+          ? loginError.message
+          : 'No se pudo completar el acceso con Google.',
+      );
+    } finally {
+      setIsGoogleSubmitting(false);
     }
   };
 
@@ -67,6 +138,31 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5 px-6 py-7 sm:px-8">
+          <button
+            type="button"
+            onClick={() => void handleGoogleLogin()}
+            disabled={!firebaseAuth || isSubmitting || isGoogleSubmitting}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isGoogleSubmitting ? (
+              <>
+                <LoaderCircle className="h-4 w-4 animate-spin" />
+                Verificando cuenta Google...
+              </>
+            ) : (
+              'Continuar con Google'
+            )}
+          </button>
+          {!firebaseAuth && (
+            <p className="-mt-3 text-center text-xs text-slate-500">
+              El inicio con Google se habilitará al configurar Firebase en Render.
+            </p>
+          )}
+          <div className="flex items-center gap-3 text-xs text-slate-400">
+            <span className="h-px flex-1 bg-slate-200" />
+            <span>o usa el acceso actual</span>
+            <span className="h-px flex-1 bg-slate-200" />
+          </div>
           <div>
             <label htmlFor="login-email" className="mb-1.5 block text-sm font-medium text-slate-700">
               Correo institucional
