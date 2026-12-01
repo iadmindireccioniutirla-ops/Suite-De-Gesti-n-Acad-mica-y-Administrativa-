@@ -217,10 +217,17 @@ interface MailSendInput {
   documentTitle?: string;
   documentContent?: string;
   attachmentBase64?: string;
+  attachmentContentType?: string;
   attachmentName?: string;
   threadId?: string;
   inReplyTo?: string;
   references?: string;
+}
+
+interface MailAttachment {
+  bytes: Buffer;
+  filename: string;
+  contentType: string;
 }
 
 class MailIntegrationError extends Error {
@@ -1268,10 +1275,11 @@ async function createMailPdf(title: string, content: string): Promise<Buffer> {
   });
 }
 
-function decodeMailAttachment(value: unknown, filenameValue: unknown): {
-  bytes: Buffer;
-  filename: string;
-} | null {
+function decodeMailAttachment(
+  value: unknown,
+  filenameValue: unknown,
+  contentTypeValue: unknown,
+): MailAttachment | null {
   if (typeof value !== 'string') return null;
   if (
     value.length > 8_400_000 ||
@@ -1280,21 +1288,54 @@ function decodeMailAttachment(value: unknown, filenameValue: unknown): {
     return null;
   }
   const bytes = Buffer.from(value, 'base64');
-  if (bytes.length === 0 || bytes.length > 6 * 1024 * 1024 || bytes.toString('ascii', 0, 5) !== '%PDF-') {
+  if (
+    bytes.length === 0 ||
+    bytes.length > 6 * 1024 * 1024 ||
+    typeof filenameValue !== 'string'
+  ) {
     return null;
   }
-  const filename =
-    typeof filenameValue === 'string'
-      ? filenameValue.replace(/[^\w.-]/g, '_').slice(0, 100)
-      : 'documento.pdf';
-  return { bytes, filename: filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf` };
+  const filename = filenameValue.replace(/[^\w.-]/g, '_').slice(0, 100);
+  const extension = path.extname(filename).toLowerCase();
+  const contentTypes: Record<string, string> = {
+    '.pdf': 'application/pdf',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+  };
+  const contentType = contentTypes[extension];
+  if (!filename || !contentType || contentTypeValue !== contentType) return null;
+
+  const zipContents =
+    extension === '.docx' || extension === '.xlsx'
+      ? bytes.toString('latin1').toLowerCase()
+      : '';
+  const validSignature =
+    extension === '.pdf'
+      ? bytes.toString('ascii', 0, 5) === '%PDF-'
+      : extension === '.png'
+        ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+        : extension === '.jpg' || extension === '.jpeg'
+          ? bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+          : bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+  const validOpenXmlFile =
+    extension !== '.docx' && extension !== '.xlsx'
+      ? true
+      : zipContents.includes('[content_types].xml') &&
+        (extension === '.docx'
+          ? zipContents.includes('word/document.xml')
+          : zipContents.includes('xl/workbook.xml')) &&
+        !zipContents.includes('vbaproject.bin');
+  return validSignature && validOpenXmlFile ? { bytes, filename, contentType } : null;
 }
 
 function parseMailComposition(value: unknown): {
   message: string;
   documentTitle: string;
   documentContent: string;
-  attachment?: { bytes: Buffer; filename: string };
+  attachment?: MailAttachment;
 } | null {
   if (!isRecord(value)) return null;
   const message = readBoundedString(value.message, 1, 3000);
@@ -1304,7 +1345,11 @@ function parseMailComposition(value: unknown): {
     typeof value.documentTitle === 'string' ? value.documentTitle.trim() : '';
   const hasAttachment = typeof value.attachmentBase64 === 'string';
   const attachment = hasAttachment
-    ? decodeMailAttachment(value.attachmentBase64, value.attachmentName)
+    ? decodeMailAttachment(
+        value.attachmentBase64,
+        value.attachmentName,
+        value.attachmentContentType,
+      )
     : undefined;
   if (
     !message ||
@@ -1327,7 +1372,7 @@ function parseMailComposition(value: unknown): {
 function buildRawMail(
   mailbox: MailboxConfig,
   input: MailSendInput,
-  attachment?: { bytes: Buffer; filename: string },
+  attachment?: MailAttachment,
 ): string {
   const headers = [
     `From: ${encodeMimeHeader(mailbox.label)} <${mailbox.email}>`,
@@ -1359,7 +1404,7 @@ function buildRawMail(
     '',
     foldBase64(Buffer.from(input.message, 'utf8').toString('base64')),
     `--${boundary}`,
-    'Content-Type: application/pdf',
+    `Content-Type: ${attachment.contentType}`,
     `Content-Disposition: attachment; filename="${attachment.filename}"`,
     'Content-Transfer-Encoding: base64',
     '',
@@ -1373,7 +1418,7 @@ function buildRawMail(
 async function sendGmailMessage(
   mailbox: MailboxConfig,
   input: MailSendInput,
-  attachment?: { bytes: Buffer; filename: string },
+  attachment?: MailAttachment,
 ): Promise<string> {
   const accessToken = await getGmailAccessToken(mailbox);
   const response = await gmailApiRequest(accessToken, 'messages/send', {
@@ -1527,7 +1572,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/google', authLoginLimiter, async (req: Request, res: Response) => {
+  const handleFirebaseLogin = async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const sessionSecret = getSessionSecret();
     if (!sessionSecret) {
@@ -1538,7 +1583,7 @@ async function startServer() {
     const body = (req.body ?? {}) as LoginRequestBody;
     const idToken = typeof body.idToken === 'string' ? body.idToken.trim() : '';
     if (!idToken || idToken.length > 12000) {
-      res.status(400).json({ error: 'No se recibió un token de acceso Google válido.' });
+      res.status(400).json({ error: 'No se recibió un token de acceso Firebase válido.' });
       return;
     }
 
@@ -1548,8 +1593,15 @@ async function startServer() {
         true,
       );
       const email = decodedToken.email?.trim().toLowerCase();
-      if (!email || decodedToken.email_verified !== true) {
-        res.status(403).json({ error: 'Use una cuenta Google verificada y autorizada.' });
+      const signInProvider = decodedToken.firebase?.sign_in_provider;
+      if (
+        !email ||
+        decodedToken.email_verified !== true ||
+        (signInProvider !== 'google.com' && signInProvider !== 'password')
+      ) {
+        res.status(403).json({
+          error: 'Use una cuenta Google o Firebase con correo verificado y autorizada.',
+        });
         return;
       }
 
@@ -1574,14 +1626,17 @@ async function startServer() {
         errorMessage === 'INVALID_FIREBASE_SERVICE_ACCOUNT'
       ) {
         res.status(503).json({
-          error: 'La autenticación Google todavía no está configurada correctamente en Render.',
+          error: 'La autenticación Firebase todavía no está configurada correctamente en Render.',
         });
         return;
       }
-      console.error('[auth/google] Firebase token verification failed:', errorMessage);
-      res.status(401).json({ error: 'No se pudo validar la sesión Google. Vuelva a iniciar sesión.' });
+      console.error('[auth/firebase] Firebase token verification failed:', errorMessage);
+      res.status(401).json({ error: 'No se pudo validar la sesión Firebase. Vuelva a iniciar sesión.' });
     }
-  });
+  };
+
+  app.post('/api/auth/firebase', authLoginLimiter, handleFirebaseLogin);
+  app.post('/api/auth/google', authLoginLimiter, handleFirebaseLogin);
 
   app.post('/api/auth/logout', (_req: Request, res: Response) => {
     clearAuthCookie(res, isProduction);
@@ -2135,7 +2190,7 @@ async function startServer() {
       !composition
     ) {
       res.status(400).json({
-        error: 'Indique un destinatario válido, asunto, mensaje breve y, si adjunta un archivo, un PDF de hasta 6 MB.',
+        error: 'Indique un destinatario válido, asunto y mensaje; los adjuntos permitidos son PDF, DOCX, XLSX, JPG o PNG de hasta 6 MB.',
       });
       return;
     }
@@ -2145,6 +2200,7 @@ async function startServer() {
         attachment = {
           bytes: await createMailPdf(composition.documentTitle, composition.documentContent),
           filename: `${composition.documentTitle.replace(/[^\w.-]/g, '_').slice(0, 80) || 'documento'}.pdf`,
+          contentType: 'application/pdf',
         };
         if (attachment.bytes.length > 6 * 1024 * 1024) {
           res.status(400).json({ error: 'El documento generado excede el límite de 6 MB.' });
@@ -2190,7 +2246,7 @@ async function startServer() {
       const composition = parseMailComposition(req.body);
       if (!composition) {
         res.status(400).json({
-          error: 'Escriba una respuesta breve y adjunte, si lo requiere, un PDF válido de hasta 6 MB.',
+          error: 'Escriba una respuesta breve y adjunte, si lo requiere, un PDF, DOCX, XLSX, JPG o PNG válido de hasta 6 MB.',
         });
         return;
       }
@@ -2214,6 +2270,7 @@ async function startServer() {
           attachment = {
             bytes: await createMailPdf(composition.documentTitle, composition.documentContent),
             filename: `${composition.documentTitle.replace(/[^\w.-]/g, '_').slice(0, 80) || 'documento'}.pdf`,
+            contentType: 'application/pdf',
           };
           if (attachment.bytes.length > 6 * 1024 * 1024) {
             res.status(400).json({ error: 'El documento generado excede el límite de 6 MB.' });

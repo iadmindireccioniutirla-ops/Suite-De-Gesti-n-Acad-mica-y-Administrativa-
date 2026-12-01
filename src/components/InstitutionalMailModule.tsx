@@ -69,6 +69,20 @@ function workspaceMailbox(workspace: WorkspaceRole): string {
   return 'iadmindireccioniutirla@gmail.com';
 }
 
+const MAIL_ATTACHMENT_TYPES: Record<string, string> = {
+  '.pdf': 'application/pdf',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+};
+
+function mailAttachmentType(filename: string): string | null {
+  const extension = filename.slice(filename.lastIndexOf('.')).toLowerCase();
+  return MAIL_ATTACHMENT_TYPES[extension] ?? null;
+}
+
 async function readApiResponse<T>(response: Response): Promise<T> {
   let payload: unknown;
   try {
@@ -334,8 +348,11 @@ export function InstitutionalMailModule({
         body.subject = compose.subject;
       }
       if (attachment) {
+        const contentType = mailAttachmentType(attachment.name);
+        if (!contentType) throw new Error('El tipo del archivo adjunto ya no está permitido.');
         body.attachmentBase64 = await fileToBase64(attachment);
         body.attachmentName = attachment.name;
+        body.attachmentContentType = contentType;
       } else if (compose.documentContent.trim()) {
         body.documentTitle = compose.documentTitle;
         body.documentContent = compose.documentContent;
@@ -381,12 +398,16 @@ export function InstitutionalMailModule({
       return;
     }
     if (file.size > 6 * 1024 * 1024) {
-      setError('El PDF no puede superar los 6 MB.');
+      setError('El archivo adjunto no puede superar los 6 MB.');
       setAttachment(null);
       return;
     }
-    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      setError('Solo se pueden adjuntar archivos PDF.');
+    const expectedType = mailAttachmentType(file.name);
+    if (
+      !expectedType ||
+      (file.type !== '' && file.type !== 'application/octet-stream' && file.type !== expectedType)
+    ) {
+      setError('Adjunte un archivo PDF, DOCX, XLSX, JPG o PNG válido.');
       setAttachment(null);
       return;
     }
@@ -673,12 +694,12 @@ export function InstitutionalMailModule({
               </div>
               <div>
                 <label htmlFor="mail-attachment" className="mb-1 block text-xs font-medium text-slate-700">
-                  Archivo PDF (opcional, máximo 6 MB)
+                  Archivo adjunto (PDF, DOCX, XLSX, JPG o PNG; máximo 6 MB)
                 </label>
                 <input
                   id="mail-attachment"
                   type="file"
-                  accept="application/pdf,.pdf"
+                  accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.xlsx,image/jpeg,.jpg,.jpeg,image/png,.png"
                   onChange={(event) => handleFileChange(event.target.files?.[0])}
                   className="block w-full text-sm text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-medium file:text-slate-700 hover:file:bg-slate-200"
                 />

@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { AlertCircle, LoaderCircle, LockKeyhole, Mail } from 'lucide-react';
-import { GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
 import { InstitutionalLogo } from './InstitutionalMedia';
 import { firebaseAuth } from '../firebaseAuth';
 import type { WorkspaceRole } from '../types/academic';
@@ -14,11 +20,88 @@ interface LoginScreenProps {
 }
 
 interface LoginResponse {
-  authenticated?: boolean;
-  email?: string;
-  expiresAt?: number;
-  roles?: WorkspaceRole[];
-  error?: string;
+  authenticated: true;
+  email: string;
+  expiresAt: number;
+  roles: WorkspaceRole[];
+}
+
+const VALID_WORKSPACE_ROLES = new Set<string>([
+  'direction',
+  'coordination',
+  'control-studies',
+  'secretariat',
+]);
+
+function isAuthenticatedLoginResponse(value: unknown): value is LoginResponse {
+  if (typeof value !== 'object' || value === null) return false;
+  const response = value as Record<string, unknown>;
+  return (
+    response.authenticated === true &&
+    typeof response.email === 'string' &&
+    typeof response.expiresAt === 'number' &&
+    Array.isArray(response.roles) &&
+    response.roles.length > 0 &&
+    response.roles.every((role) => typeof role === 'string' && VALID_WORKSPACE_ROLES.has(role))
+  );
+}
+
+function responseError(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null || !('error' in value)) return null;
+  return typeof value.error === 'string' ? value.error : null;
+}
+
+async function exchangeFirebaseIdToken(idToken: string): Promise<LoginResponse> {
+  const response = await fetch('/api/auth/firebase', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    cache: 'no-store',
+    body: JSON.stringify({ idToken }),
+  });
+  const data: unknown = await response.json();
+  if (!response.ok || !isAuthenticatedLoginResponse(data)) {
+    throw new Error(responseError(data) || 'Esta cuenta no tiene acceso autorizado a la suite.');
+  }
+  return data;
+}
+
+function firebaseLoginError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error &&
+    typeof error.code === 'string'
+      ? error.code
+      : '';
+  if (
+    [
+      'auth/invalid-credential',
+      'auth/invalid-login-credentials',
+      'auth/user-not-found',
+      'auth/wrong-password',
+    ].includes(code)
+  ) {
+    return 'Correo o contraseña incorrectos.';
+  }
+  if (code === 'auth/invalid-email') return 'Ingrese un correo válido.';
+  if (code === 'auth/missing-password') return 'Ingrese su contraseña.';
+  if (code === 'auth/operation-not-allowed') {
+    return 'El acceso con correo y contraseña no está habilitado en Firebase.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'No se pudo conectar con Firebase. Verifique la conexión e intente nuevamente.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Se bloquearon temporalmente los intentos. Espere e intente nuevamente.';
+  }
+  if (code === 'auth/user-disabled') {
+    return 'Esta cuenta está deshabilitada. Contacte a Dirección.';
+  }
+  if (error instanceof TypeError) {
+    return 'No se pudo conectar con el servidor. Verifique la conexión e intente nuevamente.';
+  }
+  return error instanceof Error
+    ? error.message
+    : 'No se pudo completar el inicio de sesión.';
 }
 
 export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps) {
@@ -33,7 +116,28 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
     setError(null);
     setIsSubmitting(true);
 
+    let firebaseSessionEstablished = false;
     try {
+      if (firebaseAuth) {
+        const credential = await signInWithEmailAndPassword(
+          firebaseAuth,
+          email.trim(),
+          password,
+        );
+        firebaseSessionEstablished = true;
+        if (!credential.user.emailVerified) {
+          await sendEmailVerification(credential.user);
+          await signOut(firebaseAuth);
+          firebaseSessionEstablished = false;
+          setError('Se envió un enlace de verificación. Confirme su correo y vuelva a iniciar sesión.');
+          return;
+        }
+        const data = await exchangeFirebaseIdToken(await credential.user.getIdToken());
+        setPassword('');
+        onAuthenticated(data.email, data.expiresAt, data.roles);
+        return;
+      }
+
       const response = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -41,24 +145,31 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
         cache: 'no-store',
         body: JSON.stringify({ email, password }),
       });
-      const data = (await response.json()) as LoginResponse;
+      const data: unknown = await response.json();
 
-      if (
-        !response.ok ||
-        !data.authenticated ||
-        !data.email ||
-        !data.expiresAt ||
-        !Array.isArray(data.roles) ||
-        data.roles.length === 0
-      ) {
-        setError(data.error || 'No se pudo iniciar sesión. Intente nuevamente.');
+      if (!response.ok || !isAuthenticatedLoginResponse(data)) {
+        setError(responseError(data) || 'No se pudo iniciar sesión. Intente nuevamente.');
         return;
       }
 
       setPassword('');
       onAuthenticated(data.email, data.expiresAt, data.roles);
-    } catch {
-      setError('No se pudo conectar con el servidor. Verifique la conexión e intente nuevamente.');
+    } catch (loginError: unknown) {
+      if (firebaseSessionEstablished && firebaseAuth) {
+        try {
+          await signOut(firebaseAuth);
+        } catch {
+          setError(
+            'No se pudo completar el acceso ni cerrar la sesión local de Firebase. Cierre esta ventana antes de volver a intentarlo.',
+          );
+          return;
+        }
+      }
+      setError(
+        firebaseAuth
+          ? firebaseLoginError(loginError)
+          : 'No se pudo conectar con el servidor. Verifique la conexión e intente nuevamente.',
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -79,27 +190,7 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
       const credential = await signInWithPopup(firebaseAuth, provider);
       googleSessionEstablished = true;
       const idToken = await credential.user.getIdToken();
-      const response = await fetch('/api/auth/google', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        cache: 'no-store',
-        body: JSON.stringify({ idToken }),
-      });
-      const data = (await response.json()) as LoginResponse;
-
-      if (
-        !response.ok ||
-        !data.authenticated ||
-        !data.email ||
-        !data.expiresAt ||
-        !Array.isArray(data.roles) ||
-        data.roles.length === 0
-      ) {
-        await signOut(firebaseAuth);
-        setError(data.error || 'Esta cuenta no tiene acceso autorizado a la suite.');
-        return;
-      }
+      const data = await exchangeFirebaseIdToken(idToken);
 
       onAuthenticated(data.email, data.expiresAt, data.roles);
     } catch (loginError: unknown) {
@@ -115,7 +206,7 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
       }
       setError(
         loginError instanceof Error
-          ? loginError.message
+          ? firebaseLoginError(loginError)
           : 'No se pudo completar el acceso con Google.',
       );
     } finally {
@@ -164,7 +255,7 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
           </p>
           <div className="flex items-center gap-3 text-xs text-slate-400">
             <span className="h-px flex-1 bg-slate-200" />
-            <span>o usa el acceso actual</span>
+            <span>o usa correo y contraseña</span>
             <span className="h-px flex-1 bg-slate-200" />
           </div>
           <div>

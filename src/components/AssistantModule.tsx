@@ -15,7 +15,7 @@ interface AssistantModuleProps {
   messages: ChatMessage[];
   workspaceContext: string;
   onUpdateMessages: (next: ChatMessage[]) => void;
-  onSendDraftToDocuments: (draft: Partial<OfficialDocumentDraft>) => void;
+  onSendDraftToMail: (draft: Partial<OfficialDocumentDraft>) => void;
 }
 
 const QUICK_OPERATIONAL_PROMPTS = [
@@ -291,7 +291,7 @@ export function AssistantModule({
   messages,
   workspaceContext,
   onUpdateMessages,
-  onSendDraftToDocuments,
+  onSendDraftToMail,
 }: AssistantModuleProps) {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -570,11 +570,11 @@ export function AssistantModule({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onSendDraftToDocuments(parseDraftFromReply(msg.text))}
+                          onClick={() => onSendDraftToMail(parseDraftFromReply(msg.text))}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#8B0000] rounded-md hover:bg-[#6E0000] transition-colors"
                         >
                           <FileOutput className="w-3.5 h-3.5" />
-                          Enviar borrador a Documentos Oficiales
+                          Enviar borrador por correo
                         </button>
                       </div>
                     </>

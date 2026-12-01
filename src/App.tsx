@@ -360,12 +360,27 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
   };
 
   const handleSendAssistantDraft = (partial: Partial<OfficialDocumentDraft>) => {
-    setDocDraft((prev) => ({
-      ...prev,
-      ...partial,
-      cityAndDate: prev.cityAndDate || 'Puerto Ordaz, Estado Bolívar, [FECHA]',
-    }));
-    handleNavigate('documents');
+    const documentType = partial.docType ?? 'Comunicado';
+    const documentContent = [
+      `${documentType.toUpperCase()}${partial.correlative ? ` — ${partial.correlative}` : ''}`,
+      partial.cityAndDate,
+      partial.senderOffice ? `DE: ${partial.senderOffice}` : '',
+      partial.recipient ? `PARA: ${partial.recipient}` : '',
+      partial.subject ? `ASUNTO: ${partial.subject}` : '',
+      partial.body,
+      partial.signerName,
+      partial.signerRole,
+    ]
+      .filter((line): line is string => Boolean(line?.trim()))
+      .join('\n\n');
+    setMailDraft({
+      subject: (partial.subject || `${documentType} — borrador`).slice(0, 180),
+      message: 'Adjunto el borrador preparado con el Asistente IA para su revisión.',
+      documentTitle: `${documentType} ${partial.correlative ?? ''}`.trim().slice(0, 160),
+      documentContent,
+    });
+    setActiveModule('mail');
+    setMobileMenuOpen(false);
   };
 
   const handleSendDocument = (draft: MailComposeDraft) => {
@@ -727,7 +742,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
               messages={chatMessages}
               workspaceContext={workspaceContext}
               onUpdateMessages={setChatMessages}
-              onSendDraftToDocuments={handleSendAssistantDraft}
+              onSendDraftToMail={handleSendAssistantDraft}
             />
           )}
         </main>

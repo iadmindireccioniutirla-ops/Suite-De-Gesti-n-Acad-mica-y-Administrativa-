@@ -139,13 +139,19 @@ La configuración web de Firebase se incluye en el cliente y no es una
 credencial privada; aun así, protege los datos mediante Authentication y las
 reglas de Firestore. Omite `FIREBASE_DATABASE_ID` para usar la base `(default)`.
 
-La cuenta indicada por `ADMIN_EMAIL` tiene acceso a las cuatro áreas y conserva
-el acceso heredado por contraseña si `ADMIN_PASSWORD` está configurada como
-secreto. Dirección y Coordinación usan actualmente esa cuenta administradora;
-Control de Estudios y Secretaría inician sesión con sus cuentas Google propias,
-incluidas en `CONTROL_STUDIES_EMAILS` y `SECRETARIAT_EMAILS`. Cada cuenta de área
-solo obtiene los permisos de su rol. La sesión de la suite vence a las 12 horas;
-los permisos se vuelven a contrastar con las listas configuradas en cada operación.
+Activa **Correo electrónico/contraseña** en Firebase Authentication para que
+cada área use sus credenciales asignadas. Crea las cuentas en Firebase
+Authentication y autoriza sus correos en Render: `ADMIN_EMAIL` conserva acceso a
+las cuatro áreas; Dirección y Coordinación comparten esa cuenta por defecto;
+`CONTROL_STUDIES_EMAILS` autoriza Control de Estudios y `SECRETARIAT_EMAILS`
+autoriza Secretaría. `DIRECTION_COORDINATION_EMAILS` permite agregar otras
+cuentas con acceso únicamente a Dirección y Coordinación. Los usuarios deben
+confirmar su correo: el primer intento de inicio de sesión envía el enlace de
+verificación si Firebase aún no lo marca como verificado. Google Sign-In queda
+disponible como alternativa cuando se activa ese proveedor. El acceso heredado
+del administrador por `ADMIN_PASSWORD` solo se usa si la configuración web de
+Firebase no está disponible. La sesión de la suite vence a las 12 horas y los
+permisos se contrastan con las listas configuradas en cada operación.
 
 Los registros de asistencia, permisos y pagos de Control de Estudios usan
 Firestore. Para evitar costos, la carga y el almacenamiento de comprobantes de
@@ -169,10 +175,12 @@ suite informa explícitamente cuando no se pudo enviar el aviso.
 El módulo **Correo Institucional** permite consultar hasta 25 mensajes recientes
 de la bandeja del área activa, leerlos y responder dentro del mismo hilo, además
 de redactar correos nuevos. Los documentos oficiales se pueden enviar como PDF
-generado desde el módulo de documentos; desde cualquier área también se puede
-adjuntar un PDF local de hasta 6 MB o redactar contenido para generar uno. El
-usuario confirma destinatario, mensaje y archivo antes de enviar. Al enviar
-documentación, se copia también a Dirección y al correo institucional del área.
+generado desde el módulo de documentos; desde cualquier área también se pueden
+adjuntar archivos PDF, DOCX, XLSX, JPG o PNG de hasta 6 MB o redactar contenido
+para generar un PDF. Los borradores del Asistente IA pueden enviarse desde cada
+área por este mismo módulo. El usuario confirma destinatario, mensaje y archivo
+antes de enviar. Al enviar documentación, se copia también a Dirección y al
+correo institucional del área.
 Dirección y Coordinación usan `iadmindireccioniutirla@gmail.com`; Control de Estudios usa
 `iacontroldeestudios@gmail.com`; Secretaría usa
 `iasecretariaiutirlag@gmail.com`.
