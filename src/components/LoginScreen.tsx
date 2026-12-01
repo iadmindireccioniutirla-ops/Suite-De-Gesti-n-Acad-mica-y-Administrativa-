@@ -26,6 +26,15 @@ interface LoginResponse {
   roles: WorkspaceRole[];
 }
 
+class LoginApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 const VALID_WORKSPACE_ROLES = new Set<string>([
   'direction',
   'coordination',
@@ -62,6 +71,24 @@ async function exchangeFirebaseIdToken(idToken: string): Promise<LoginResponse> 
   const data: unknown = await response.json();
   if (!response.ok || !isAuthenticatedLoginResponse(data)) {
     throw new Error(responseError(data) || 'Esta cuenta no tiene acceso autorizado a la suite.');
+  }
+  return data;
+}
+
+async function loginWithServerPassword(email: string, password: string): Promise<LoginResponse> {
+  const response = await fetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    cache: 'no-store',
+    body: JSON.stringify({ email, password }),
+  });
+  const data: unknown = await response.json();
+  if (!response.ok || !isAuthenticatedLoginResponse(data)) {
+    throw new LoginApiError(
+      response.status,
+      responseError(data) || 'No se pudo iniciar sesión. Intente nuevamente.',
+    );
   }
   return data;
 }
@@ -129,8 +156,9 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
           await sendEmailVerification(credential.user);
           await signOut(firebaseAuth);
           firebaseSessionEstablished = false;
-          setError('Se envió un enlace de verificación. Confirme su correo y vuelva a iniciar sesión.');
-          return;
+          throw new Error(
+            'Se envió un enlace de verificación. Confirme su correo y vuelva a iniciar sesión.',
+          );
         }
         const data = await exchangeFirebaseIdToken(await credential.user.getIdToken());
         setPassword('');
@@ -138,20 +166,7 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
         return;
       }
 
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        cache: 'no-store',
-        body: JSON.stringify({ email, password }),
-      });
-      const data: unknown = await response.json();
-
-      if (!response.ok || !isAuthenticatedLoginResponse(data)) {
-        setError(responseError(data) || 'No se pudo iniciar sesión. Intente nuevamente.');
-        return;
-      }
-
+      const data = await loginWithServerPassword(email, password);
       setPassword('');
       onAuthenticated(data.email, data.expiresAt, data.roles);
     } catch (loginError: unknown) {
@@ -165,10 +180,32 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
           return;
         }
       }
+
+      if (firebaseAuth && email.trim().toLowerCase() === INSTITUTIONAL_EMAIL) {
+        try {
+          const data = await loginWithServerPassword(email, password);
+          setPassword('');
+          onAuthenticated(data.email, data.expiresAt, data.roles);
+          return;
+        } catch (fallbackError: unknown) {
+          setError(
+            fallbackError instanceof LoginApiError &&
+              (fallbackError.status === 429 || fallbackError.status === 503)
+              ? fallbackError.message
+              : fallbackError instanceof TypeError
+                ? firebaseLoginError(fallbackError)
+                : firebaseLoginError(loginError),
+          );
+          return;
+        }
+      }
+
       setError(
-        firebaseAuth
-          ? firebaseLoginError(loginError)
-          : 'No se pudo conectar con el servidor. Verifique la conexión e intente nuevamente.',
+        loginError instanceof LoginApiError
+          ? loginError.message
+          : firebaseAuth
+            ? firebaseLoginError(loginError)
+            : 'No se pudo conectar con el servidor. Verifique la conexión e intente nuevamente.',
       );
     } finally {
       setIsSubmitting(false);

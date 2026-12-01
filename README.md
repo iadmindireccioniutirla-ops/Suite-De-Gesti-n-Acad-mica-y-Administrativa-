@@ -148,10 +148,11 @@ autoriza Secretaría. `DIRECTION_COORDINATION_EMAILS` permite agregar otras
 cuentas con acceso únicamente a Dirección y Coordinación. Los usuarios deben
 confirmar su correo: el primer intento de inicio de sesión envía el enlace de
 verificación si Firebase aún no lo marca como verificado. Google Sign-In queda
-disponible como alternativa cuando se activa ese proveedor. El acceso heredado
-del administrador por `ADMIN_PASSWORD` solo se usa si la configuración web de
-Firebase no está disponible. La sesión de la suite vence a las 12 horas y los
-permisos se contrastan con las listas configuradas en cada operación.
+disponible como alternativa cuando se activa ese proveedor. Si Firebase no
+completa el acceso de la cuenta administradora, se intenta el acceso heredado
+por `ADMIN_PASSWORD` cuando está configurado; este respaldo no aplica a cuentas
+de área. La sesión de la suite vence a las 12 horas y los permisos se contrastan
+con las listas configuradas en cada operación.
 
 Los registros de asistencia, permisos y pagos de Control de Estudios usan
 Firestore. Para evitar costos, la carga y el almacenamiento de comprobantes de
