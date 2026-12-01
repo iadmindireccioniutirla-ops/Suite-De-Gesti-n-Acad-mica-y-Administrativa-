@@ -139,6 +139,7 @@ export function ControlStudiesModule({ onNavigate }: ControlStudiesModuleProps) 
   const [recordsLoading, setRecordsLoading] = useState(false);
   const [recordError, setRecordError] = useState<string | null>(null);
   const [recordNotice, setRecordNotice] = useState<string | null>(null);
+  const [recordNoticeWarning, setRecordNoticeWarning] = useState(false);
   const [recordKind, setRecordKind] = useState<ControlRecordKind>('attendance');
   const [personName, setPersonName] = useState('');
   const [idNumber, setIdNumber] = useState('');
@@ -244,7 +245,10 @@ export function ControlStudiesModule({ onNavigate }: ControlStudiesModuleProps) 
         cache: 'no-store',
         body: JSON.stringify(body),
       });
-      const data = (await response.json()) as { error?: string };
+      const data = (await response.json()) as {
+        error?: string;
+        notification?: { sent?: boolean; error?: string };
+      };
       if (!response.ok) {
         throw new Error(data.error || 'No se pudo guardar el registro.');
       }
@@ -269,7 +273,17 @@ export function ControlStudiesModule({ onNavigate }: ControlStudiesModuleProps) 
       setPaymentAmount('');
       setPaymentCurrency('VES');
       setPaymentDate('');
-      setRecordNotice('Registro guardado correctamente.');
+      if (data.notification?.sent) {
+        setRecordNotice('Registro guardado; aviso enviado a Dirección y Control de Estudios.');
+        setRecordNoticeWarning(false);
+      } else {
+        setRecordNotice(
+          `Registro guardado, pero no se pudo enviar el aviso a Gmail: ${
+            data.notification?.error || 'revise la conexión de Correo Institucional.'
+          }`,
+        );
+        setRecordNoticeWarning(true);
+      }
       setRefreshRecords((value) => value + 1);
     } catch (error: unknown) {
       setRecordError(
@@ -844,8 +858,17 @@ export function ControlStudiesModule({ onNavigate }: ControlStudiesModuleProps) 
                   </p>
                 )}
                 {recordNotice && (
-                  <p role="status" className="flex items-center gap-2 text-sm text-green-800">
-                    <CheckCircle2 className="h-4 w-4" />
+                  <p
+                    role={recordNoticeWarning ? 'alert' : 'status'}
+                    className={`flex items-center gap-2 text-sm ${
+                      recordNoticeWarning ? 'text-amber-800' : 'text-green-800'
+                    }`}
+                  >
+                    {recordNoticeWarning ? (
+                      <ShieldAlert className="h-4 w-4 shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    )}
                     {recordNotice}
                   </p>
                 )}

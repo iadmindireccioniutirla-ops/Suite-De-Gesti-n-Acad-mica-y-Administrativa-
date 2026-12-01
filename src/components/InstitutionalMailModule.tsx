@@ -358,7 +358,9 @@ export function InstitutionalMailModule({
         tone: 'success',
         text: compose.mode === 'reply'
           ? 'La respuesta se envió desde la cuenta institucional del área.'
-          : 'El correo se envió desde la cuenta institucional del área.',
+          : attachment || compose.documentContent.trim()
+            ? 'La documentación se envió; se copiaron Dirección y el correo institucional del área.'
+            : 'El correo se envió desde la cuenta institucional del área.',
       });
       setRefreshKey((current) => current + 1);
     } catch (sendError: unknown) {
@@ -722,6 +724,12 @@ export function InstitutionalMailModule({
                   )}
                 </div>
               )}
+              {compose.mode === 'send' &&
+                (attachment || compose.documentContent.trim()) && (
+                  <p className="text-xs text-slate-500">
+                    Al enviar documentación, se enviará una copia a Dirección y al correo institucional del área.
+                  </p>
+                )}
               <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-600">
                 <input
                   type="checkbox"

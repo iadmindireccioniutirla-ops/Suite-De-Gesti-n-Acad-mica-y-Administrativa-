@@ -211,6 +211,7 @@ interface MailMessageDetail extends MailMessageSummary {
 
 interface MailSendInput {
   to: string;
+  cc?: string;
   subject: string;
   message: string;
   documentTitle?: string;
@@ -1331,6 +1332,7 @@ function buildRawMail(
   const headers = [
     `From: ${encodeMimeHeader(mailbox.label)} <${mailbox.email}>`,
     `To: ${input.to}`,
+    ...(input.cc ? [`Cc: ${input.cc}`] : []),
     `Subject: ${encodeMimeHeader(input.subject)}`,
     'MIME-Version: 1.0',
   ];
@@ -1385,6 +1387,51 @@ async function sendGmailMessage(
   return typeof response.id === 'string' ? response.id : '';
 }
 
+function getDocumentCopyRecipients(workspace: WorkspaceRole): string {
+  const recipients = [
+    process.env.ADMIN_EMAIL?.trim().toLowerCase() ?? '',
+    getMailboxConfig(workspace).email,
+  ];
+  const uniqueRecipients = [...new Set(recipients)];
+  if (!uniqueRecipients.every(isValidEmail)) {
+    throw new MailIntegrationError('INSTITUTIONAL_MAIL_RECIPIENTS_NOT_CONFIGURED', 503);
+  }
+  return uniqueRecipients.join(', ');
+}
+
+async function sendControlStudiesRecordNotification(kind: ControlRecordKind): Promise<void> {
+  const mailbox = getMailboxConfig('control-studies');
+  const recipients = [
+    process.env.ADMIN_EMAIL?.trim().toLowerCase() ?? '',
+    mailbox.email,
+  ];
+  const uniqueRecipients = [...new Set(recipients)];
+  if (!uniqueRecipients.every(isValidEmail)) {
+    throw new MailIntegrationError('INSTITUTIONAL_MAIL_RECIPIENTS_NOT_CONFIGURED', 503);
+  }
+
+  const recordLabels: Record<ControlRecordKind, string> = {
+    attendance: 'asistencia',
+    permission: 'permiso',
+    payment: 'pago',
+  };
+  const appUrl = process.env.RENDER_EXTERNAL_URL?.trim();
+  const safeAppUrl =
+    appUrl && /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(appUrl) ? appUrl : '';
+  const message = [
+    `Se registró nueva información de ${recordLabels[kind]} en Control de Estudios.`,
+    '',
+    'Este aviso no contiene datos personales. Inicia sesión en la suite con una cuenta autorizada para consultar el registro.',
+    ...(safeAppUrl ? ['', safeAppUrl] : []),
+  ].join('\n');
+
+  await sendGmailMessage(mailbox, {
+    to: uniqueRecipients.join(', '),
+    subject: 'Nuevo registro en Control de Estudios',
+    message,
+  });
+}
+
 function getMailApiErrorResponse(error: unknown): { status: number; message: string } {
   if (!(error instanceof MailIntegrationError)) {
     return { status: 500, message: 'No se pudo completar la operación de correo.' };
@@ -1401,6 +1448,7 @@ function getMailApiErrorResponse(error: unknown): { status: number; message: str
     GMAIL_API_INVALID_RESPONSE: 'Gmail devolvió una respuesta inesperada.',
     GMAIL_MESSAGE_NOT_FOUND: 'No se encontró el mensaje solicitado en esta bandeja.',
     FIREBASE_UNAVAILABLE: 'No se pudo acceder al almacenamiento seguro de la conexión.',
+    INSTITUTIONAL_MAIL_RECIPIENTS_NOT_CONFIGURED: 'Los correos institucionales para las copias no están configurados.',
   };
   return {
     status: error.statusCode,
@@ -1693,11 +1741,25 @@ async function startServer() {
           };
         }
         await db.collection(collectionName).doc(id).create(firestoreRecord);
+        let notification: { sent: boolean; error?: string } = { sent: true };
+        try {
+          await sendControlStudiesRecordNotification(input.kind);
+        } catch (notificationError: unknown) {
+          const failure = getMailApiErrorResponse(notificationError);
+          notification = { sent: false, error: failure.message };
+          console.error(
+            '[control-studies/notification] Failed to send record notification:',
+            notificationError instanceof MailIntegrationError
+              ? notificationError.message
+              : 'Unexpected Gmail API error',
+          );
+        }
         res.status(201).json({
           record: mapControlRecord(input.kind, id, {
             ...firestoreRecord,
             createdAt,
           }),
+          notification,
         });
       } catch (error: unknown) {
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -2093,6 +2155,9 @@ async function startServer() {
         access.mailbox,
         {
           to,
+          ...(attachment || composition.documentContent
+            ? { cc: getDocumentCopyRecipients(access.workspace) }
+            : {}),
           subject,
           message: composition.message,
         },

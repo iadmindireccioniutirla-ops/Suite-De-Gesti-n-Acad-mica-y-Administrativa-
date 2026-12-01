@@ -141,9 +141,11 @@ reglas de Firestore. Omite `FIREBASE_DATABASE_ID` para usar la base `(default)`.
 
 La cuenta indicada por `ADMIN_EMAIL` tiene acceso a las cuatro áreas y conserva
 el acceso heredado por contraseña si `ADMIN_PASSWORD` está configurada como
-secreto. Las demás cuentas deben autenticarse con Google y estar incluidas en
-la lista correspondiente. La sesión de la suite vence a las 12 horas; los
-permisos se vuelven a contrastar con las listas configuradas en cada operación.
+secreto. Dirección y Coordinación usan actualmente esa cuenta administradora;
+Control de Estudios y Secretaría inician sesión con sus cuentas Google propias,
+incluidas en `CONTROL_STUDIES_EMAILS` y `SECRETARIAT_EMAILS`. Cada cuenta de área
+solo obtiene los permisos de su rol. La sesión de la suite vence a las 12 horas;
+los permisos se vuelven a contrastar con las listas configuradas en cada operación.
 
 Los registros de asistencia, permisos y pagos de Control de Estudios usan
 Firestore. Para evitar costos, la carga y el almacenamiento de comprobantes de
@@ -155,6 +157,13 @@ de usar datos reales y confirma que el proyecto no es compartido con otra
 aplicación que requiera acceso directo. Los demás módulos aún usan
 almacenamiento local del navegador y no son datos compartidos entre cuentas.
 
+Al guardar un nuevo registro de asistencia, permiso o pago, la suite envía un
+aviso por Gmail a Dirección y a Control de Estudios. El aviso solo indica el tipo
+de registro; no incluye nombres, cédulas, montos ni otros datos personales. Para
+que funcione, configura Gmail OAuth y conecta la cuenta institucional de Control
+de Estudios. El registro queda guardado aunque Gmail no esté disponible; la
+suite informa explícitamente cuando no se pudo enviar el aviso.
+
 ## Correo institucional
 
 El módulo **Correo Institucional** permite consultar hasta 25 mensajes recientes
@@ -162,8 +171,9 @@ de la bandeja del área activa, leerlos y responder dentro del mismo hilo, adem�
 de redactar correos nuevos. Los documentos oficiales se pueden enviar como PDF
 generado desde el módulo de documentos; desde cualquier área también se puede
 adjuntar un PDF local de hasta 6 MB o redactar contenido para generar uno. El
-usuario confirma destinatario, mensaje y archivo antes de enviar. Dirección y
-Coordinación usan `iadmindireccioniutirla@gmail.com`; Control de Estudios usa
+usuario confirma destinatario, mensaje y archivo antes de enviar. Al enviar
+documentación, se copia también a Dirección y al correo institucional del área.
+Dirección y Coordinación usan `iadmindireccioniutirla@gmail.com`; Control de Estudios usa
 `iacontroldeestudios@gmail.com`; Secretaría usa
 `iasecretariaiutirlag@gmail.com`.
 
