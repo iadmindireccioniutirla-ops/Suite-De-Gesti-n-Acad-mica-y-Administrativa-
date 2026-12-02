@@ -286,10 +286,6 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
               El inicio con Google se habilitará al configurar Firebase en Render.
             </p>
           )}
-          <p className="text-center text-xs leading-relaxed text-slate-500">
-            El área se asigna según la cuenta autorizada. Dirección conserva acceso administrativo;
-            Control de Estudios y Secretaría acceden con sus cuentas institucionales.
-          </p>
           <div className="flex items-center gap-3 text-xs text-slate-400">
             <span className="h-px flex-1 bg-slate-200" />
             <span>o usa correo y contraseña</span>
