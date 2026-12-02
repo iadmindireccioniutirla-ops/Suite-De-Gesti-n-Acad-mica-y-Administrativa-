@@ -151,8 +151,10 @@ verificación si Firebase aún no lo marca como verificado. Google Sign-In queda
 disponible como alternativa cuando se activa ese proveedor. Si Firebase no
 completa el acceso de la cuenta administradora, se intenta el acceso heredado
 por `ADMIN_PASSWORD` cuando está configurado; este respaldo no aplica a cuentas
-de área. La sesión de la suite vence a las 12 horas y los permisos se contrastan
-con las listas configuradas en cada operación.
+de área. En el formulario, **¿Olvidaste tu contraseña?** envía un enlace de
+restablecimiento de Firebase al correo indicado; la persona crea allí su
+contraseña nueva. La sesión de la suite vence a las 12 horas y los permisos se
+contrastan con las listas configuradas en cada operación.
 
 Los registros de asistencia, permisos y pagos de Control de Estudios usan
 Firestore. Para evitar costos, la carga y el almacenamiento de comprobantes de

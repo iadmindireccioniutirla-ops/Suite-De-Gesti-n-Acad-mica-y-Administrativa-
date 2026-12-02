@@ -4,6 +4,7 @@ import { AlertCircle, LoaderCircle, LockKeyhole, Mail } from 'lucide-react';
 import {
   GoogleAuthProvider,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -131,16 +132,74 @@ function firebaseLoginError(error: unknown): string {
     : 'No se pudo completar el inicio de sesión.';
 }
 
+function passwordResetError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error &&
+    typeof error.code === 'string'
+      ? error.code
+      : '';
+  if (code === 'auth/invalid-email') return 'Ingrese un correo válido.';
+  if (code === 'auth/too-many-requests') {
+    return 'Se limitaron temporalmente las solicitudes. Espere e intente nuevamente.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'No se pudo conectar con Firebase. Verifique la conexión e intente nuevamente.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'La recuperación por correo no está habilitada en Firebase.';
+  }
+  return 'No se pudo enviar el enlace. Verifique la configuración de Firebase e intente nuevamente.';
+}
+
 export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps) {
   const [email, setEmail] = useState(INSTITUTIONAL_EMAIL);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(initialError ?? null);
+  const [resetMessage, setResetMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
+
+  const handlePasswordReset = async () => {
+    setError(null);
+    setResetMessage(null);
+    if (!email.trim()) {
+      setError('Ingrese su correo institucional para recibir el enlace de recuperación.');
+      return;
+    }
+    if (!firebaseAuth) {
+      setError('La recuperación de contraseña requiere que Firebase esté configurado.');
+      return;
+    }
+
+    setIsResettingPassword(true);
+    try {
+      await sendPasswordResetEmail(firebaseAuth, email.trim());
+      setResetMessage(
+        'Si el correo corresponde a una cuenta registrada, recibirás un enlace para crear una contraseña nueva. Revisa también la carpeta de correo no deseado.',
+      );
+    } catch (resetError: unknown) {
+      const code =
+        typeof resetError === 'object' && resetError !== null && 'code' in resetError &&
+        typeof resetError.code === 'string'
+          ? resetError.code
+          : '';
+      if (code === 'auth/user-not-found') {
+        setResetMessage(
+          'Si el correo corresponde a una cuenta registrada, recibirás un enlace para crear una contraseña nueva. Revisa también la carpeta de correo no deseado.',
+        );
+      } else {
+        setError(passwordResetError(resetError));
+      }
+    } finally {
+      setIsResettingPassword(false);
+    }
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
+    setResetMessage(null);
     setIsSubmitting(true);
 
     let firebaseSessionEstablished = false;
@@ -269,7 +328,7 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
           <button
             type="button"
             onClick={() => void handleGoogleLogin()}
-            disabled={!firebaseAuth || isSubmitting || isGoogleSubmitting}
+            disabled={!firebaseAuth || isSubmitting || isGoogleSubmitting || isResettingPassword}
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isGoogleSubmitting ? (
@@ -303,7 +362,10 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
                 autoComplete="username"
                 required
                 value={email}
-                onChange={(event) => setEmail(event.target.value)}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  setResetMessage(null);
+                }}
                 className="w-full rounded-lg border border-slate-300 py-2.5 pl-10 pr-3 text-sm text-slate-900 outline-none transition focus:border-[#8B0000] focus:ring-2 focus:ring-[#8B0000]/15"
               />
             </div>
@@ -327,6 +389,26 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
             </div>
           </div>
 
+          <div className="-mt-3 text-right">
+            <button
+              type="button"
+              onClick={() => void handlePasswordReset()}
+              disabled={!firebaseAuth || isSubmitting || isGoogleSubmitting || isResettingPassword}
+              className="text-xs font-medium text-[#8B0000] underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isResettingPassword ? 'Enviando enlace...' : '¿Olvidaste tu contraseña?'}
+            </button>
+          </div>
+
+          {resetMessage && (
+            <p
+              role="status"
+              className="rounded-lg border border-green-200 bg-green-50 px-3 py-2.5 text-sm leading-relaxed text-green-800"
+            >
+              {resetMessage}
+            </p>
+          )}
+
           {error && (
             <div
               role="alert"
@@ -339,7 +421,7 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
 
           <button
             type="submit"
-            disabled={isSubmitting || !email.trim() || !password}
+            disabled={isSubmitting || isGoogleSubmitting || isResettingPassword || !email.trim() || !password}
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#8B0000] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#6E0000] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isSubmitting ? (
