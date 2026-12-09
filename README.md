@@ -120,7 +120,7 @@ Render, configura estas variables:
 - `ADMIN_EMAIL`: `iadmindireccioniutirla@gmail.com`
 - `AUTH_SESSION_SECRET`: valor aleatorio de al menos 32 caracteres, como secreto
 - `DIRECTION_COORDINATION_EMAILS`: correos autorizados para Dirección y Coordinación
-- `CONTROL_STUDIES_EMAILS`: `iacontroldeestudios@gmail.com`
+- `CONTROL_STUDIES_EMAILS`: `iacontroldeestudioiutirlag@gmail.com`
 - `SECRETARIAT_EMAILS`: `iasecretariaiutirlag@gmail.com`
 - `FIREBASE_SERVICE_ACCOUNT_JSON`: JSON completo de una cuenta de servicio, como secreto
 - `FIREBASE_DATABASE_ID`: identificador de la base Firestore (opcional; usa `(default)` si se omite)
@@ -185,7 +185,7 @@ para generar un PDF. Los borradores del Asistente IA pueden enviarse desde cada
 antes de enviar. Al enviar documentación, se copia también a Dirección y al
 correo institucional del área.
 Dirección y Coordinación usan `iadmindireccioniutirla@gmail.com`; Control de Estudios usa
-`iacontroldeestudios@gmail.com`; Secretaría usa
+`iacontroldeestudioiutirlag@gmail.com`; Secretaría usa
 `iasecretariaiutirlag@gmail.com`.
 
 **Aviso de privacidad:** el permiso OAuth `gmail.readonly` puede leer mensajes

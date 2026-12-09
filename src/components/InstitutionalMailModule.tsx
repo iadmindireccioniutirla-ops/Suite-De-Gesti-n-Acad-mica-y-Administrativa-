@@ -64,7 +64,7 @@ function workspaceLabel(workspace: WorkspaceRole): string {
 }
 
 function workspaceMailbox(workspace: WorkspaceRole): string {
-  if (workspace === 'control-studies') return 'iacontroldeestudios@gmail.com';
+  if (workspace === 'control-studies') return 'iacontroldeestudioiutirlag@gmail.com';
   if (workspace === 'secretariat') return 'iasecretariaiutirlag@gmail.com';
   return 'iadmindireccioniutirla@gmail.com';
 }

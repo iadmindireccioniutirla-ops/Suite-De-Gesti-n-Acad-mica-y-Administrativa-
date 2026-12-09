@@ -20,13 +20,13 @@ services:
       - key: DIRECTION_COORDINATION_EMAILS
         value: iadmindireccioniutirla@gmail.com
       - key: CONTROL_STUDIES_EMAILS
-        value: iacontroldeestudios@gmail.com
+        value: iacontroldeestudioiutirlag@gmail.com
       - key: SECRETARIAT_EMAILS
         value: iasecretariaiutirlag@gmail.com
       - key: DIRECTION_MAILBOX_EMAIL
         value: iadmindireccioniutirla@gmail.com
       - key: CONTROL_STUDIES_MAILBOX_EMAIL
-        value: iacontroldeestudios@gmail.com
+        value: iacontroldeestudioiutirlag@gmail.com
       - key: SECRETARIAT_MAILBOX_EMAIL
         value: iasecretariaiutirlag@gmail.com
       - key: GMAIL_OAUTH_CLIENT_ID
