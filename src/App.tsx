@@ -52,6 +52,8 @@ interface SessionState {
 
 type PrimaryRole = 'direction' | 'control-studies' | 'secretariat';
 
+const ADMIN_CHIEF_EMAIL = 'iadmindireccioniutirla@gmail.com';
+
 const STORAGE_KEYS = {
   schedules: 'iutirla_pzo_schedules_v1',
   milestones: 'iutirla_pzo_milestones_v1',
@@ -90,9 +92,17 @@ function readValidSession(): SessionState | null {
   return saved;
 }
 
-function resolvePrimaryRole(session: SessionState | null): PrimaryRole {
+function isChiefAdminEmail(email?: string): boolean {
+  if (!email) return false;
+  return email.trim().toLowerCase() === ADMIN_CHIEF_EMAIL;
+}
+
+function resolveAccountRole(session: SessionState | null): PrimaryRole {
   if (!session) return 'direction';
   const email = session.email.trim().toLowerCase();
+  if (email === ADMIN_CHIEF_EMAIL) {
+    return 'direction';
+  }
   if (email.includes('secretaria') || session.roles.includes('secretariat')) {
     return 'secretariat';
   }
@@ -159,31 +169,32 @@ export default function App() {
   const [session, setSession] = useState<SessionState | null>(() => readValidSession());
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  const primaryRole = useMemo(() => resolvePrimaryRole(session), [session]);
-  const isAdminDirection = primaryRole === 'direction';
+  const accountRole = useMemo(() => resolveAccountRole(session), [session]);
+  const canSwitchAreas = useMemo(() => isChiefAdminEmail(session?.email), [session?.email]);
 
   const [inspectedRole, setInspectedRole] = useState<PrimaryRole>(() =>
-    resolvePrimaryRole(readValidSession()),
+    resolveAccountRole(readValidSession()),
   );
 
-  const effectiveViewRole: PrimaryRole = isAdminDirection ? inspectedRole : primaryRole;
+  const activeViewRole: PrimaryRole = canSwitchAreas ? inspectedRole : accountRole;
 
   const navItems = useMemo(() => {
-    if (effectiveViewRole === 'control-studies') return CONTROL_STUDY_NAV_ITEMS;
-    if (effectiveViewRole === 'secretariat') return SECRETARIAT_NAV_ITEMS;
+    if (activeViewRole === 'control-studies') return CONTROL_STUDY_NAV_ITEMS;
+    if (activeViewRole === 'secretariat') return SECRETARIAT_NAV_ITEMS;
     return ALL_NAV_ITEMS;
-  }, [effectiveViewRole]);
+  }, [activeViewRole]);
 
   const [activeModule, setActiveModule] = useState<ModuleId>(() => {
-    const initialRole = resolvePrimaryRole(readValidSession());
+    const initialRole = resolveAccountRole(readValidSession());
     if (initialRole === 'control-studies') return 'control-study';
     if (initialRole === 'secretariat') return 'documents';
     return 'dashboard';
   });
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [areaMenuOpen, setAreaMenuOpen] = useState(false);
   const [assistantArea, setAssistantArea] = useState<AssistantArea>(() =>
-    mapRoleToAssistantArea(resolvePrimaryRole(readValidSession())),
+    mapRoleToAssistantArea(resolveAccountRole(readValidSession())),
   );
 
   const [schedules, setSchedules] = useState<ScheduleEntry[]>(() =>
@@ -212,8 +223,8 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() =>
     readStorage(
       getChatKeyForCurrentUser(
-        mapRoleToAssistantArea(resolvePrimaryRole(readValidSession())),
-        resolvePrimaryRole(readValidSession()),
+        mapRoleToAssistantArea(resolveAccountRole(readValidSession())),
+        resolveAccountRole(readValidSession()),
       ),
       [],
     ),
@@ -284,12 +295,12 @@ export default function App() {
 
   useEffect(() => {
     try {
-      const storageKey = getChatKeyForCurrentUser(assistantArea, effectiveViewRole);
+      const storageKey = getChatKeyForCurrentUser(assistantArea, activeViewRole);
       window.localStorage.setItem(storageKey, JSON.stringify(chatMessages.slice(-40)));
     } catch {
       // ignore storage quota issues
     }
-  }, [assistantArea, effectiveViewRole, chatMessages]);
+  }, [assistantArea, activeViewRole, chatMessages]);
 
   useEffect(() => {
     try {
@@ -328,7 +339,7 @@ export default function App() {
     );
     return [
       'Área de respuesta seleccionada: Control de Estudios.',
-      'Responde de forma conversacional dinámica con IA (estilo Gemini), esperando y generando respuesta real del modelo según la consulta.',
+      'Actúa como un asistente inteligente conversacional (estilo Gemini) especializado en Control de Estudios del IUTIRLA Extensión Puerto Ordaz.',
       'Ingreso institucional registrado: 07:30 AM.',
       'Horario: Informática, Segundo Trimestre.',
       ...controlStudySchedule,
@@ -340,9 +351,26 @@ export default function App() {
     ].join('\n');
   }, [assistantArea, workspaceContext]);
 
+  const applyRoleView = (targetRole: PrimaryRole) => {
+    const nextArea = mapRoleToAssistantArea(targetRole);
+    setInspectedRole(targetRole);
+    setAssistantArea(nextArea);
+    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, targetRole), []));
+    setAreaMenuOpen(false);
+    setMobileMenuOpen(false);
+
+    if (targetRole === 'control-studies') {
+      setActiveModule('control-study');
+    } else if (targetRole === 'secretariat') {
+      setActiveModule('documents');
+    } else {
+      setActiveModule('dashboard');
+    }
+  };
+
   const handleAuthenticated = (email: string, expiresAt: number, roles: WorkspaceRole[]) => {
     const nextSession: SessionState = { email, expiresAt, roles };
-    const nextRole = resolvePrimaryRole(nextSession);
+    const nextRole = resolveAccountRole(nextSession);
     const nextArea = mapRoleToAssistantArea(nextRole);
 
     setSession(nextSession);
@@ -360,25 +388,9 @@ export default function App() {
     }
   };
 
-  const handleAdminRoleSwitch = (targetRole: PrimaryRole) => {
-    if (!isAdminDirection) return;
-    setInspectedRole(targetRole);
-    const nextArea = mapRoleToAssistantArea(targetRole);
-    setAssistantArea(nextArea);
-    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, targetRole), []));
-
-    if (targetRole === 'control-studies') {
-      setActiveModule('control-study');
-    } else if (targetRole === 'secretariat') {
-      setActiveModule('documents');
-    } else {
-      setActiveModule('dashboard');
-    }
-  };
-
   const handleLogout = () => {
     setSession(null);
-    setInspectedRole('direction');
+    setAreaMenuOpen(false);
     setMobileMenuOpen(false);
   };
 
@@ -391,13 +403,14 @@ export default function App() {
       setChatMessages(readStorage(STORAGE_KEYS.controlStudyChat, []));
     }
     setActiveModule(module);
+    setAreaMenuOpen(false);
     setMobileMenuOpen(false);
   };
 
   const handleAssistantAreaChange = (nextArea: AssistantArea) => {
     if (nextArea === assistantArea) return;
     setAssistantArea(nextArea);
-    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, effectiveViewRole), []));
+    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, activeViewRole), []));
   };
 
   const handleInspectSpecialtySchedule = (specialty: Specialty) => {
@@ -510,7 +523,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
                   IUTIRLA · Puerto Ordaz
                 </p>
                 <p className="text-[11px] font-medium text-slate-700 truncate">
-                  {roleBadgeLabel(effectiveViewRole)}
+                  {roleBadgeLabel(activeViewRole)}
                 </p>
                 <p className="text-[10px] text-slate-500 truncate">
                   {session.email}
@@ -611,4 +624,164 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items
+            <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
+              <span className="font-medium text-slate-500 hidden sm:inline whitespace-nowrap">
+                Suite IUTIRLA PZO
+              </span>
+              <span className="text-slate-300 hidden sm:inline" aria-hidden="true">
+                /
+              </span>
+              <h1 className="font-semibold text-slate-900 truncate">{currentNavLabel}</h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            {canSwitchAreas ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setAreaMenuOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-md transition-colors whitespace-nowrap"
+                  aria-expanded={areaMenuOpen}
+                  aria-label="Cambiar área de revisión"
+                >
+                  <span>{roleBadgeLabel(activeViewRole)}</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                </button>
+
+                {areaMenuOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-30"
+                      onClick={() => setAreaMenuOpen(false)}
+                    />
+                    <div
+                      role="menu"
+                      className="absolute right-0 mt-1.5 w-52 bg-white border border-slate-200 rounded-lg shadow-lg py-1 z-40"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => applyRoleView('direction')}
+                        className={`w-full text-left px-3 py-2 text-xs font-medium flex items-center justify-between ${
+                          activeViewRole === 'direction'
+                            ? 'bg-red-50 text-[#8B0000] font-semibold'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span>Administración / Dirección</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => applyRoleView('control-studies')}
+                        className={`w-full text-left px-3 py-2 text-xs font-medium flex items-center justify-between ${
+                          activeViewRole === 'control-studies'
+                            ? 'bg-red-50 text-[#8B0000] font-semibold'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span>Control de Estudios</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => applyRoleView('secretariat')}
+                        className={`w-full text-left px-3 py-2 text-xs font-medium flex items-center justify-between ${
+                          activeViewRole === 'secretariat'
+                            ? 'bg-red-50 text-[#8B0000] font-semibold'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span>Secretaría</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <span className="hidden md:inline text-xs font-mono text-slate-500 whitespace-nowrap">
+                {roleBadgeLabel(activeViewRole)}
+              </span>
+            )}
+
+            <span className="hidden xl:inline text-xs font-mono text-slate-400 whitespace-nowrap">
+              •
+            </span>
+            <span className="hidden md:inline text-xs font-mono text-slate-500 whitespace-nowrap">
+              {DEFAULT_QUARTER}
+            </span>
+
+            {activeModule !== 'assistant' && (
+              <button
+                type="button"
+                onClick={() => handleNavigate('assistant')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#8B0000] rounded-lg hover:bg-[#6E0000] transition-colors whitespace-nowrap shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Asistente IA
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Contenido Activo */}
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8 max-w-[1320px] w-full mx-auto print:p-0 print:m-0 print:max-w-none">
+          {activeModule === 'dashboard' && activeViewRole === 'direction' && (
+            <DashboardModule
+              schedules={schedules}
+              conflicts={conflicts}
+              notices={notices}
+              milestones={milestones}
+              proceduresCount={STUDENT_PROCEDURES.length}
+              activeQuarter={DEFAULT_QUARTER}
+              onNavigate={handleNavigate}
+              onInspectSpecialtySchedule={handleInspectSpecialtySchedule}
+            />
+          )}
+
+          {activeModule === 'documents' && (
+            <DocumentsModule draft={docDraft} onChangeDraft={setDocDraft} />
+          )}
+
+          {activeModule === 'schedules' && activeViewRole === 'direction' && (
+            <SchedulesModule
+              key={scheduleSpecialtyFilter}
+              entries={schedules}
+              conflicts={conflicts}
+              conflictingEntryIds={conflictingEntryIds}
+              initialSpecialtyFilter={scheduleSpecialtyFilter}
+              onAddEntry={handleAddSchedule}
+              onUpdateEntry={handleUpdateSchedule}
+              onDeleteEntry={handleDeleteSchedule}
+            />
+          )}
+
+          {activeModule === 'bulletin' && activeViewRole !== 'control-studies' && (
+            <BulletinProceduresModule
+              milestones={milestones}
+              notices={notices}
+              onUpdateMilestone={handleUpdateMilestone}
+              onAddNotice={handleAddNotice}
+              onDeleteNotice={handleDeleteNotice}
+              onCreateDocumentFromProcedure={handleCreateDocFromProcedure}
+            />
+          )}
+
+          {activeModule === 'assistant' && (
+            <AssistantModule
+              messages={chatMessages}
+              workspaceContext={assistantWorkspaceContext}
+              assistantArea={assistantArea}
+              onChangeAssistantArea={handleAssistantAreaChange}
+              onUpdateMessages={setChatMessages}
+              onSendDraftToDocuments={handleSendAssistantDraft}
+            />
+          )}
+
+          {activeModule === 'control-study' && <ControlStudyModule />}
+        </main>
+      </div>
+    </div>
+  );
+}
