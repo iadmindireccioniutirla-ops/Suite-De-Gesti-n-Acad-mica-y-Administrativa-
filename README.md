@@ -145,6 +145,13 @@ variables `VITE_*`. La suite está configurada actualmente para usar Firestore;
 no configures Storage ni habilites facturación mientras se mantenga el objetivo
 de costo cero.
 
+`VITE_FIREBASE_API_KEY` no lleva un valor de ejemplo en `render.yaml`: está
+marcada como manual para evitar que un Blueprint sobrescriba la clave de la app
+web. Configura en Render la clave correcta de Firebase Console, en **Project
+settings > General > Your apps > SDK setup and configuration**. No compartas ese
+valor en chats; si Firebase devuelve `auth/api-key-not-valid`, vuelve a copiar la
+clave correspondiente al proyecto de la Suite y guarda el cambio en Render.
+
 La configuración web de Firebase se incluye en el cliente y no es una
 credencial privada; aun así, protege los datos mediante Authentication y las
 reglas de Firestore. Omite `FIREBASE_DATABASE_ID` para usar la base `(default)`.

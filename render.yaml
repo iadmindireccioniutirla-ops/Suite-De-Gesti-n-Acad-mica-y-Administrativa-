@@ -42,7 +42,7 @@ services:
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
       - key: VITE_FIREBASE_API_KEY
-        value: AIzaSyDev9wGncbMxbbKzZrYIqLhoHlcPYviwA
+        sync: false
       - key: VITE_FIREBASE_AUTH_DOMAIN
         value: suitegestion-academica-iutirla.firebaseapp.com
       - key: VITE_FIREBASE_PROJECT_ID
