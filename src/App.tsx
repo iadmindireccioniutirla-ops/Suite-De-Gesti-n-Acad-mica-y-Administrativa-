@@ -6,6 +6,7 @@ import {
   GraduationCap,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   RotateCcw,
   Sparkles,
@@ -48,6 +49,8 @@ interface SessionState {
   roles: WorkspaceRole[];
 }
 
+type PrimaryRole = 'direction' | 'control-studies' | 'secretariat';
+
 const STORAGE_KEYS = {
   schedules: 'iutirla_pzo_schedules_v1',
   milestones: 'iutirla_pzo_milestones_v1',
@@ -55,6 +58,7 @@ const STORAGE_KEYS = {
   draft: 'iutirla_pzo_doc_draft_v1',
   chat: 'iutirla_pzo_chat_v1',
   controlStudyChat: 'iutirla_pzo_chat_control_study_v1',
+  secretariatChat: 'iutirla_pzo_chat_secretariat_v1',
   assistantArea: 'iutirla_pzo_assistant_area_v1',
   session: 'iutirla_pzo_session_v1',
 };
@@ -85,10 +89,30 @@ function readValidSession(): SessionState | null {
   return saved;
 }
 
-function mapRolesToAssistantArea(roles: WorkspaceRole[]): AssistantArea {
-  if (roles.some((role) => role === 'control-studies' || role === 'control_estudios')) {
-    return 'control_estudios';
+function resolvePrimaryRole(session: SessionState | null): PrimaryRole {
+  if (!session) return 'direction';
+  const email = session.email.trim().toLowerCase();
+  if (email.includes('secretaria') || session.roles.includes('secretariat')) {
+    return 'secretariat';
   }
+  if (
+    email.includes('controldeestudio') ||
+    email.includes('controlestudio') ||
+    session.roles.some((r) => r === 'control-studies' || r === 'control_estudios')
+  ) {
+    return 'control-studies';
+  }
+  return 'direction';
+}
+
+function roleBadgeLabel(role: PrimaryRole): string {
+  if (role === 'control-studies') return 'Control de Estudios';
+  if (role === 'secretariat') return 'Secretaría';
+  return 'Dirección';
+}
+
+function mapRoleToAssistantArea(role: PrimaryRole): AssistantArea {
+  if (role === 'control-studies') return 'control_estudios';
   return 'direccion';
 }
 
@@ -97,7 +121,7 @@ const DEFAULT_DRAFT: OfficialDocumentDraft = {
   cityAndDate: 'Puerto Ordaz, Estado Bolívar, [FECHA]',
 };
 
-const NAV_ITEMS: Array<{
+const ALL_NAV_ITEMS: Array<{
   id: ModuleId;
   label: string;
   icon: typeof LayoutDashboard;
@@ -110,14 +134,48 @@ const NAV_ITEMS: Array<{
   { id: 'control-study', label: 'Control de Estudio', icon: GraduationCap },
 ];
 
+const CONTROL_STUDY_NAV_ITEMS: Array<{
+  id: ModuleId;
+  label: string;
+  icon: typeof LayoutDashboard;
+}> = [
+  { id: 'documents', label: 'Correo Institucional', icon: Mail },
+  { id: 'control-study', label: 'Control de Estudios', icon: GraduationCap },
+  { id: 'assistant', label: 'Asistente IA', icon: Sparkles },
+];
+
+const SECRETARIAT_NAV_ITEMS: Array<{
+  id: ModuleId;
+  label: string;
+  icon: typeof LayoutDashboard;
+}> = [
+  { id: 'documents', label: 'Correo y Documentos', icon: Mail },
+  { id: 'bulletin', label: 'Cartelera y Trámites', icon: CalendarDays },
+  { id: 'assistant', label: 'Asistente IA', icon: Sparkles },
+];
+
 export default function App() {
   const [session, setSession] = useState<SessionState | null>(() => readValidSession());
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const primaryRole = useMemo(() => resolvePrimaryRole(session), [session]);
+
+  const navItems = useMemo(() => {
+    if (primaryRole === 'control-studies') return CONTROL_STUDY_NAV_ITEMS;
+    if (primaryRole === 'secretariat') return SECRETARIAT_NAV_ITEMS;
+    return ALL_NAV_ITEMS;
+  }, [primaryRole]);
+
+  const [activeModule, setActiveModule] = useState<ModuleId>(() => {
+    const initialRole = resolvePrimaryRole(readValidSession());
+    if (initialRole === 'control-studies') return 'control-study';
+    if (initialRole === 'secretariat') return 'documents';
+    return 'dashboard';
+  });
+
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [assistantArea, setAssistantArea] = useState<AssistantArea>(() =>
-    readStorage<AssistantArea>(STORAGE_KEYS.assistantArea, 'direccion'),
+    mapRoleToAssistantArea(resolvePrimaryRole(readValidSession())),
   );
 
   const [schedules, setSchedules] = useState<ScheduleEntry[]>(() =>
@@ -132,14 +190,27 @@ export default function App() {
   const [docDraft, setDocDraft] = useState<OfficialDocumentDraft>(() =>
     readStorage(STORAGE_KEYS.draft, DEFAULT_DRAFT),
   );
+
+  const getChatKeyForCurrentUser = (area: AssistantArea, role: PrimaryRole): string => {
+    if (role === 'control-studies' || area === 'control_estudios') {
+      return STORAGE_KEYS.controlStudyChat;
+    }
+    if (role === 'secretariat') {
+      return STORAGE_KEYS.secretariatChat;
+    }
+    return STORAGE_KEYS.chat;
+  };
+
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() =>
     readStorage(
-      assistantArea === 'control_estudios'
-        ? STORAGE_KEYS.controlStudyChat
-        : STORAGE_KEYS.chat,
+      getChatKeyForCurrentUser(
+        mapRoleToAssistantArea(resolvePrimaryRole(readValidSession())),
+        resolvePrimaryRole(readValidSession()),
+      ),
       [],
     ),
   );
+
   const [scheduleSpecialtyFilter, setScheduleSpecialtyFilter] = useState<
     Specialty | 'Todas'
   >('Todas');
@@ -205,16 +276,12 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(
-        assistantArea === 'control_estudios'
-          ? STORAGE_KEYS.controlStudyChat
-          : STORAGE_KEYS.chat,
-        JSON.stringify(chatMessages.slice(-40)),
-      );
+      const storageKey = getChatKeyForCurrentUser(assistantArea, primaryRole);
+      window.localStorage.setItem(storageKey, JSON.stringify(chatMessages.slice(-40)));
     } catch {
       // ignore storage quota issues
     }
-  }, [assistantArea, chatMessages]);
+  }, [assistantArea, primaryRole, chatMessages]);
 
   useEffect(() => {
     try {
@@ -246,12 +313,14 @@ export default function App() {
       [
         block.timeRange,
         ...(['lunes', 'martes', 'miercoles', 'jueves', 'viernes'] as const).map(
-          (day) => `${day}: ${block.days[day] ?? 'Sin actividad'}${block.rooms[day] ? ` (Aula ${block.rooms[day]})` : ''}`,
+          (day) =>
+            `${day}: ${block.days[day] ?? 'Sin actividad'}${block.rooms[day] ? ` (Aula ${block.rooms[day]})` : ''}`,
         ),
       ].join(' | '),
     );
     return [
       'Área de respuesta seleccionada: Control de Estudios.',
+      'Actúa como un asistente inteligente conversacional (estilo Gemini) especializado en Control de Estudios del IUTIRLA Extensión Puerto Ordaz.',
       'Ingreso institucional registrado: 07:30 AM.',
       'Horario: Informática, Segundo Trimestre.',
       ...controlStudySchedule,
@@ -264,19 +333,22 @@ export default function App() {
   }, [assistantArea, workspaceContext]);
 
   const handleAuthenticated = (email: string, expiresAt: number, roles: WorkspaceRole[]) => {
-    const mappedArea = mapRolesToAssistantArea(roles);
-    setSession({ email, expiresAt, roles });
+    const nextSession: SessionState = { email, expiresAt, roles };
+    const nextRole = resolvePrimaryRole(nextSession);
+    const nextArea = mapRoleToAssistantArea(nextRole);
+
+    setSession(nextSession);
     setLoginError(null);
-    setAssistantArea(mappedArea);
-    setChatMessages(
-      readStorage(
-        mappedArea === 'control_estudios'
-          ? STORAGE_KEYS.controlStudyChat
-          : STORAGE_KEYS.chat,
-        [],
-      ),
-    );
-    setActiveModule(mappedArea === 'control_estudios' ? 'control-study' : 'dashboard');
+    setAssistantArea(nextArea);
+    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, nextRole), []));
+
+    if (nextRole === 'control-studies') {
+      setActiveModule('control-study');
+    } else if (nextRole === 'secretariat') {
+      setActiveModule('documents');
+    } else {
+      setActiveModule('dashboard');
+    }
   };
 
   const handleLogout = () => {
@@ -299,14 +371,7 @@ export default function App() {
   const handleAssistantAreaChange = (nextArea: AssistantArea) => {
     if (nextArea === assistantArea) return;
     setAssistantArea(nextArea);
-    setChatMessages(
-      readStorage(
-        nextArea === 'control_estudios'
-          ? STORAGE_KEYS.controlStudyChat
-          : STORAGE_KEYS.chat,
-        [],
-      ),
-    );
+    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, primaryRole), []));
   };
 
   const handleInspectSpecialtySchedule = (specialty: Specialty) => {
@@ -389,7 +454,9 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
   }
 
   const currentNavLabel =
-    NAV_ITEMS.find((item) => item.id === activeModule)?.label ?? 'Panel Principal';
+    navItems.find((item) => item.id === activeModule)?.label ??
+    ALL_NAV_ITEMS.find((item) => item.id === activeModule)?.label ??
+    'Panel Principal';
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
@@ -416,7 +483,10 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
                 <p className="text-sm font-bold text-[#8B0000] truncate">
                   IUTIRLA · Puerto Ordaz
                 </p>
-                <p className="text-[11px] text-slate-500 truncate">
+                <p className="text-[11px] font-medium text-slate-700 truncate">
+                  {roleBadgeLabel(primaryRole)}
+                </p>
+                <p className="text-[10px] text-slate-500 truncate">
                   {session.email}
                 </p>
               </div>
@@ -431,9 +501,9 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             </button>
           </div>
 
-          {/* Navegación Principal */}
+          {/* Navegación filtrada por rol/correo */}
           <nav className="p-3 space-y-1 overflow-y-auto" aria-label="Módulos del sistema">
-            {NAV_ITEMS.map((item) => {
+            {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeModule === item.id;
               return (
@@ -528,7 +598,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
 
           <div className="flex items-center gap-4 shrink-0">
             <span className="hidden md:inline text-xs font-mono text-slate-500 whitespace-nowrap">
-              {DEFAULT_QUARTER}
+              {roleBadgeLabel(primaryRole)} · {DEFAULT_QUARTER}
             </span>
             {activeModule !== 'assistant' && (
               <button
@@ -545,7 +615,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
 
         {/* Contenido Activo */}
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8 max-w-[1320px] w-full mx-auto print:p-0 print:m-0 print:max-w-none">
-          {activeModule === 'dashboard' && (
+          {activeModule === 'dashboard' && primaryRole === 'direction' && (
             <DashboardModule
               schedules={schedules}
               conflicts={conflicts}
@@ -562,7 +632,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             <DocumentsModule draft={docDraft} onChangeDraft={setDocDraft} />
           )}
 
-          {activeModule === 'schedules' && (
+          {activeModule === 'schedules' && primaryRole === 'direction' && (
             <SchedulesModule
               key={scheduleSpecialtyFilter}
               entries={schedules}
@@ -575,7 +645,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             />
           )}
 
-          {activeModule === 'bulletin' && (
+          {activeModule === 'bulletin' && primaryRole !== 'control-studies' && (
             <BulletinProceduresModule
               milestones={milestones}
               notices={notices}
@@ -597,7 +667,28 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             />
           )}
 
-          {activeModule === 'control-study' && <ControlStudyModule />}
+          {activeModule === 'control-study' && (
+            <ControlStudyModule
+              onOpenAssistantWithPrompt={(promptText) => {
+                setAssistantArea('control_estudios');
+                setActiveModule('assistant');
+                if (promptText && promptText.trim()) {
+                  setChatMessages((prev) => [
+                    ...prev,
+                    {
+                      id: `usr-${Date.now()}`,
+                      role: 'user',
+                      text: promptText.trim(),
+                      timestamp: new Date().toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
+                    },
+                  ]);
+                }
+              }}
+            />
+          )}
         </main>
       </div>
     </div>
