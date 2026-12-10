@@ -142,7 +142,6 @@ const ALL_NAV_ITEMS: Array<{
   { id: 'schedules', label: 'Horarios y Carga', icon: Clock },
   { id: 'bulletin', label: 'Cartelera y Trámites', icon: CalendarDays },
   { id: 'assistant', label: 'Asistente IA', icon: Sparkles },
-  { id: 'control-study', label: 'Control de Estudio', icon: GraduationCap },
 ];
 
 const CONTROL_STUDY_NAV_ITEMS: Array<{
@@ -492,6 +491,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
   const currentNavLabel =
     navItems.find((item) => item.id === activeModule)?.label ??
     ALL_NAV_ITEMS.find((item) => item.id === activeModule)?.label ??
+    CONTROL_STUDY_NAV_ITEMS.find((item) => item.id === activeModule)?.label ??
     'Panel Principal';
 
   return (
