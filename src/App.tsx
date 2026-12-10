@@ -4,7 +4,6 @@ import {
   ChevronDown,
   Clock,
   FileText,
-  GraduationCap,
   LayoutDashboard,
   LogOut,
   Mail,
@@ -150,7 +149,6 @@ const CONTROL_STUDY_NAV_ITEMS: Array<{
   icon: typeof LayoutDashboard;
 }> = [
   { id: 'documents', label: 'Correo Institucional', icon: Mail },
-  { id: 'control-study', label: 'Control de Estudio', icon: GraduationCap },
   { id: 'assistant', label: 'Asistente IA', icon: Sparkles },
 ];
 
@@ -186,7 +184,7 @@ export default function App() {
 
   const [activeModule, setActiveModule] = useState<ModuleId>(() => {
     const initialRole = resolveAccountRole(readValidSession());
-    if (initialRole === 'control-studies') return 'control-study';
+    if (initialRole === 'control-studies') return 'assistant';
     if (initialRole === 'secretariat') return 'documents';
     return 'dashboard';
   });
@@ -319,7 +317,7 @@ export default function App() {
     const teachersCount = new Set(schedules.map((s) => s.teacher.trim()).filter(Boolean)).size;
     return [
       `Período configurado: ${DEFAULT_QUARTER}`,
-      `Bloques horarios registrados: ${schedules.length} (${sectionsCount} secciones activas, ${teachersCount} docentes asignados).`,
+      `Bloques horarios registrados: ${schedules.length} (${sectionsCount} secciones activas,${teachersCount} docentes asignados).`,
       `Cruces horarios detectados actualmente: ${conflicts.length}.`,
       `Avisos activos en cartelera: ${notices.length}.`,
     ].join('\n');
@@ -332,91 +330,7 @@ export default function App() {
         block.timeRange,
         ...(['lunes', 'martes', 'miercoles', 'jueves', 'viernes'] as const).map(
           (day) =>
-            `${day}: ${block.days[day] ?? 'Sin actividad'}${block.rooms[day] ? ` (Aula ${block.rooms[day]})` : ''}`,
-        ),
-      ].join(' | '),
-    );
-    return [
-      'Área de respuesta seleccionada: Control de Estudios.',
-      'Ingreso institucional registrado: 07:30 AM.',
-      'Horario: Informática, Segundo Trimestre.',
-      ...controlStudySchedule,
-      'Capturas de comprobantes en esta Suite: máximo 6 MB; registro solo local, sin envío automático al SAA ni por correo.',
-      'Avales/facturas: solo solicitudes y copias locales; la emisión oficial requiere validación institucional.',
-      'Mora: el plazo de 15 días se aplica solo si corresponde al caso confirmado; vencido el plazo, orientar a Atención al Cliente.',
-      'Asistencia y permisos: no hay requisitos específicos confirmados; usar [DATO PENDIENTE DE CONFIRMAR].',
-      workspaceContext,
-    ].join('\n');
-  }, [assistantArea, workspaceContext]);
-
-  const handleAuthenticated = (email: string, expiresAt: number, roles: WorkspaceRole[]) => {
-    const nextSession: SessionState = { email, expiresAt, roles };
-    const nextRole = resolveAccountRole(nextSession);
-    const nextArea = mapRoleToAssistantArea(nextRole);
-
-    setSession(nextSession);
-    setInspectedRole(nextRole);
-    setLoginError(null);
-    setAssistantArea(nextArea);
-    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, nextRole), []));
-
-    if (nextRole === 'control-studies') {
-      setActiveModule('control-study');
-    } else if (nextRole === 'secretariat') {
-      setActiveModule('documents');
-    } else {
-      setActiveModule('dashboard');
-    }
-  };
-
-  const handleLogout = () => {
-    setSession(null);
-    setInspectedRole('direction');
-    setMobileMenuOpen(false);
-  };
-
-  const handleSwitchAreaAsAdmin = (targetRole: PrimaryRole) => {
-    if (!canSwitchAreas) return;
-    setInspectedRole(targetRole);
-    const nextArea = mapRoleToAssistantArea(targetRole);
-    setAssistantArea(nextArea);
-    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, targetRole), []));
-
-    if (targetRole === 'control-studies') {
-      setActiveModule('control-study');
-    } else if (targetRole === 'secretariat') {
-      setActiveModule('documents');
-    } else {
-      setActiveModule('dashboard');
-    }
-  };
-
-  const handleNavigate = (module: ModuleId) => {
-    if (module !== 'schedules') {
-      setScheduleSpecialtyFilter('Todas');
-    }
-    if (module === 'control-study' && assistantArea !== 'control_estudios') {
-      setAssistantArea('control_estudios');
-      setChatMessages(readStorage(STORAGE_KEYS.controlStudyChat, []));
-    }
-    setActiveModule(module);
-    setMobileMenuOpen(false);
-  };
-
-  const handleAssistantAreaChange = (nextArea: AssistantArea) => {
-    if (nextArea === assistantArea) return;
-    setAssistantArea(nextArea);
-    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, effectiveRole), []));
-  };
-
-  const handleInspectSpecialtySchedule = (specialty: Specialty) => {
-    setScheduleSpecialtyFilter(specialty);
-    setActiveModule('schedules');
-    setMobileMenuOpen(false);
-  };
-
-  const handleAddSchedule = (entry: Omit<ScheduleEntry, 'id'>) => {
-    setSchedules((prev) => [...prev, { id: `sch-${Date.now()}`, ...entry }]);
+            `${day}:${block.days[day] ?? 'Sin actividad'}${block.rooms[day] ? ` (Aula ${block.rooms[day]})` : ''}`, ), ].join(' \vert{} '), ); return [ 'Área de respuesta seleccionada: Control de Estudios.', 'Ingreso institucional registrado: 07:30 AM.', 'Horario: Informática, Segundo Trimestre.', ...controlStudySchedule, 'Capturas de comprobantes en esta Suite: máximo 6 MB; registro solo local, sin envío automático al SAA ni por correo.', 'Avales/facturas: solo solicitudes y copias locales; la emisión oficial requiere validación institucional.', 'Mora: el plazo de 15 días se aplica solo si corresponde al caso confirmado; vencido el plazo, orientar a Atención al Cliente.', 'Asistencia y permisos: no hay requisitos específicos confirmados; usar [DATO PENDIENTE DE CONFIRMAR].', workspaceContext, ].join('\n'); }, [assistantArea, workspaceContext]);  const handleAuthenticated = (email: string, expiresAt: number, roles: WorkspaceRole[]) => { const nextSession: SessionState = { email, expiresAt, roles }; const nextRole = resolveAccountRole(nextSession); const nextArea = mapRoleToAssistantArea(nextRole);  setSession(nextSession); setInspectedRole(nextRole); setLoginError(null); setAssistantArea(nextArea); setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, nextRole), []));  if (nextRole === 'control-studies') { setActiveModule('assistant'); } else if (nextRole === 'secretariat') { setActiveModule('documents'); } else { setActiveModule('dashboard'); } };  const handleLogout = () => { setSession(null); setInspectedRole('direction'); setMobileMenuOpen(false); };  const handleSwitchAreaAsAdmin = (targetRole: PrimaryRole) => { if (!canSwitchAreas) return; setInspectedRole(targetRole); const nextArea = mapRoleToAssistantArea(targetRole); setAssistantArea(nextArea); setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, targetRole), []));  if (targetRole === 'control-studies') { setActiveModule('assistant'); } else if (targetRole === 'secretariat') { setActiveModule('documents'); } else { setActiveModule('dashboard'); } };  const handleNavigate = (module: ModuleId) => { if (module !== 'schedules') { setScheduleSpecialtyFilter('Todas'); } if (module === 'control-study' && assistantArea !== 'control_estudios') { setAssistantArea('control_estudios'); setChatMessages(readStorage(STORAGE_KEYS.controlStudyChat, [])); } setActiveModule(module); setMobileMenuOpen(false); };  const handleAssistantAreaChange = (nextArea: AssistantArea) => { if (nextArea === assistantArea) return; setAssistantArea(nextArea); setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, effectiveRole), [])); };  const handleInspectSpecialtySchedule = (specialty: Specialty) => { setScheduleSpecialtyFilter(specialty); setActiveModule('schedules'); setMobileMenuOpen(false); };  const handleAddSchedule = (entry: Omit<ScheduleEntry, 'id'>) => { setSchedules((prev) => [...prev, { id: `sch-${Date.now()}`, ...entry }]);
   };
 
   const handleUpdateSchedule = (updated: ScheduleEntry) => {
@@ -432,15 +346,7 @@ export default function App() {
   };
 
   const handleAddNotice = (notice: Omit<BulletinNotice, 'id'>) => {
-    setNotices((prev) => [{ id: `not-${Date.now()}`, ...notice }, ...prev]);
-  };
-
-  const handleDeleteNotice = (id: string) => {
-    setNotices((prev) => prev.filter((n) => n.id !== id));
-  };
-
-  const handleCreateDocFromProcedure = (procedure: StudentProcedure) => {
-    const requirementsBullets = procedure.requirements.map((r) => `- ${r}`).join('\n');
+    setNotices((prev) => [{ id: `not-${Date.now()}`, ...notice }, ...prev]); };  const handleDeleteNotice = (id: string) => { setNotices((prev) => prev.filter((n) => n.id !== id)); };  const handleCreateDocFromProcedure = (procedure: StudentProcedure) => { const requirementsBullets = procedure.requirements.map((r) => `- ${r}`).join('\n');
     const approvalsLine = procedure.approvals.join(', ');
 
     setDocDraft({
@@ -491,7 +397,6 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
   const currentNavLabel =
     navItems.find((item) => item.id === activeModule)?.label ??
     ALL_NAV_ITEMS.find((item) => item.id === activeModule)?.label ??
-    CONTROL_STUDY_NAV_ITEMS.find((item) => item.id === activeModule)?.label ??
     'Panel Principal';
 
   return (
@@ -547,188 +452,4 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
                   key={item.id}
                   type="button"
                   onClick={() => handleNavigate(item.id)}
-                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
-                    isActive
-                      ? 'bg-[#8B0000] text-white'
-                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon
-                      className={`w-4 h-4 shrink-0 ${
-                        isActive ? 'text-white' : 'text-slate-500'
-                      }`}
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-
-                  {item.id === 'schedules' && conflicts.length > 0 && (
-                    <span
-                      className={`text-[11px] font-mono tabular-nums font-semibold ${
-                        isActive ? 'text-[#FAF4E1]' : 'text-[#DC2626]'
-                      }`}
-                    >
-                      {conflicts.length}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* Pie Institucional del Menú */}
-        <div className="p-4 border-t border-slate-200 space-y-3 bg-slate-50/70">
-          <div className="space-y-0.5 text-[11px] text-slate-500 leading-relaxed">
-            <p className="font-semibold text-slate-700">
-              Suite de Gestión Académica
-            </p>
-            <p>Diseñada originalmente por Leonardo Salazar</p>
-            <p>Control de Estudio: Reyes Farías y Jesús Muñoz</p>
-            <p>Ciudad Guayana, Estado Bolívar</p>
-          </div>
-          <div className="space-y-1.5">
-            <button
-              type="button"
-              onClick={handleResetWorkspaceData}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-100 transition-colors"
-            >
-              <RotateCcw className="w-3 h-3" />
-              Restablecer datos base
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-[#8B0000] bg-white border border-red-200 rounded-md hover:bg-red-50 transition-colors"
-            >
-              <LogOut className="w-3 h-3" />
-              Cerrar sesión
-            </button>
-          </div>
-        </div>
-      </aside>
-
-      {/* Área Principal */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Barra Superior de Contrato 3 Zonas */}
-        <header className="no-print sticky top-0 z-20 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-md"
-              aria-label="Abrir menú lateral"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
-              <span className="font-medium text-slate-500 hidden sm:inline whitespace-nowrap">
-                Suite IUTIRLA PZO
-              </span>
-              <span className="text-slate-300 hidden sm:inline" aria-hidden="true">
-                /
-              </span>
-              <h1 className="font-semibold text-slate-900 truncate">{currentNavLabel}</h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 shrink-0">
-            {canSwitchAreas ? (
-              <div className="hidden md:flex items-center gap-2 text-xs font-mono text-slate-600 whitespace-nowrap">
-                <div className="relative inline-flex items-center">
-                  <select
-                    aria-label="Cambiar área institucional"
-                    value={inspectedRole}
-                    onChange={(e) =>
-                      handleSwitchAreaAsAdmin(e.target.value as PrimaryRole)
-                    }
-                    className="appearance-none bg-slate-100 hover:bg-slate-200/80 text-slate-800 font-sans text-xs font-medium pl-2.5 pr-6 py-1 rounded-md border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#8B0000]/30 cursor-pointer"
-                  >
-                    <option value="direction">Dirección</option>
-                    <option value="control-studies">Control de estudio</option>
-                    <option value="secretariat">Secretaría</option>
-                  </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-600 pointer-events-none absolute right-1.5" />
-                </div>
-                <span className="text-slate-400">•</span>
-                <span>{DEFAULT_QUARTER}</span>
-              </div>
-            ) : (
-              <span className="hidden md:inline text-xs font-mono text-slate-500 whitespace-nowrap">
-                {roleBadgeLabel(effectiveRole)} • {DEFAULT_QUARTER}
-              </span>
-            )}
-
-            {activeModule !== 'assistant' && (
-              <button
-                type="button"
-                onClick={() => handleNavigate('assistant')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#8B0000] rounded-lg hover:bg-[#6E0000] transition-colors whitespace-nowrap shrink-0"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                Asistente IA
-              </button>
-            )}
-          </div>
-        </header>
-
-        {/* Contenido Activo */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8 max-w-[1320px] w-full mx-auto print:p-0 print:m-0 print:max-w-none">
-          {activeModule === 'dashboard' && effectiveRole === 'direction' && (
-            <DashboardModule
-              schedules={schedules}
-              conflicts={conflicts}
-              notices={notices}
-              milestones={milestones}
-              proceduresCount={STUDENT_PROCEDURES.length}
-              activeQuarter={DEFAULT_QUARTER}
-              onNavigate={handleNavigate}
-              onInspectSpecialtySchedule={handleInspectSpecialtySchedule}
-            />
-          )}
-
-          {activeModule === 'documents' && (
-            <DocumentsModule draft={docDraft} onChangeDraft={setDocDraft} />
-          )}
-
-          {activeModule === 'schedules' && effectiveRole === 'direction' && (
-            <SchedulesModule
-              key={scheduleSpecialtyFilter}
-              entries={schedules}
-              conflicts={conflicts}
-              conflictingEntryIds={conflictingEntryIds}
-              initialSpecialtyFilter={scheduleSpecialtyFilter}
-              onAddEntry={handleAddSchedule}
-              onUpdateEntry={handleUpdateSchedule}
-              onDeleteEntry={handleDeleteSchedule}
-            />
-          )}
-
-          {activeModule === 'bulletin' && effectiveRole !== 'control-studies' && (
-            <BulletinProceduresModule
-              milestones={milestones}
-              notices={notices}
-              onUpdateMilestone={handleUpdateMilestone}
-              onAddNotice={handleAddNotice}
-              onDeleteNotice={handleDeleteNotice}
-              onCreateDocumentFromProcedure={handleCreateDocFromProcedure}
-            />
-          )}
-
-          {activeModule === 'assistant' && (
-            <AssistantModule
-              messages={chatMessages}
-              workspaceContext={assistantWorkspaceContext}
-              assistantArea={assistantArea}
-              onChangeAssistantArea={handleAssistantAreaChange}
-              onUpdateMessages={setChatMessages}
-              onSendDraftToDocuments={handleSendAssistantDraft}
-            />
-          )}
-
-          {activeModule === 'control-study' && <ControlStudyModule />}
-        </main>
-      </div>
-    </div>
-  );
-}
+                  className={`w-full flex items-center
