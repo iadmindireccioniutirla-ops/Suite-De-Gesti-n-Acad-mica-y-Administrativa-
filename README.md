@@ -2,8 +2,9 @@
 
 Aplicación para apoyar la gestión de la Dirección y Coordinación Académica de la
 Extensión Puerto Ordaz. Incluye panel principal, documentos oficiales, horarios
-con detección de cruces, cartelera y trámites estudiantiles, y un asistente
-opcional conectado a un proveedor de IA configurable.
+con detección de cruces, Control de Estudios, cartelera y trámites de Secretaría,
+correo institucional y un asistente opcional conectado a un proveedor de IA
+configurable.
 
 ## Requisitos
 
@@ -62,9 +63,11 @@ La configuración usa el plan gratuito, pensado para pruebas y demostraciones,
 no para operación institucional: Render suspende el servicio tras 15 minutos sin
 tráfico y el siguiente acceso puede tardar alrededor de un minuto. Además, el
 sistema de archivos del servicio no es persistente. Los datos operativos de
-Dirección, Coordinación y Secretaría se conservan en el navegador; no se
-sincronizan entre dispositivos. La selección de área de la cuenta administradora
-sí se comparte mediante Firestore.
+Dirección y Coordinación que no estén conectados a una función de Firestore se
+conservan en el navegador. El borrador de documento, avisos e hitos de Secretaría
+y los registros de Control de Estudios se guardan en Firestore; su acceso se
+restringe por rol. La selección de área de la cuenta administradora también se
+comparte mediante Firestore.
 Durante ese inicio puede aparecer una pantalla temporal de Render en lugar de
 la suite; espera a que termine y vuelve a enviar la consulta si el chat no pudo
 conectarse.
@@ -94,11 +97,15 @@ generar la respuesta.
 
 ## Datos y privacidad
 
-Los horarios, avisos, hitos del calendario y el borrador de documento se guardan
-en el almacenamiento local del navegador y no se sincronizan entre dispositivos.
-El historial del asistente también se guarda localmente. La selección del área
-activa de la cuenta administradora se guarda en Firestore y se sincroniza entre
-dispositivos que usan esa misma cuenta; cambiarla afecta a todos esos dispositivos.
+Los horarios y el historial del asistente permanecen en el almacenamiento local.
+El borrador de documento, avisos e hitos de Secretaría se sincronizan por
+Firestore entre cuentas autorizadas de Secretaría y Dirección. Los registros de
+Control de Estudios se guardan en Firestore y solo las cuentas autorizadas de
+Dirección y Control de Estudios pueden consultarlos o actualizarlos. Las
+escrituras del espacio de Secretaría incluyen control de versión: si otra sesión
+guardó primero, la Suite reporta el conflicto en lugar de sobrescribir en silencio
+la versión compartida. La selección del área activa de la cuenta administradora
+también se sincroniza mediante Firestore entre dispositivos de esa cuenta.
 
 Los datos de ejemplo y las orientaciones incluidas son material de referencia;
 verifica fechas, requisitos y normativa con las autoridades institucionales
@@ -161,13 +168,23 @@ restablecimiento de Firebase al correo indicado; la persona crea allí su
 contraseña nueva. La sesión de la suite vence a las 12 horas y los permisos se
 contrastan con las listas configuradas en cada operación.
 
-El módulo dedicado para registrar asistencia, permisos y pagos de Control de
-Estudios todavía no está habilitado: existe una pantalla de prueba, pero no está
-conectada al menú activo y sus rutas de servidor no están implementadas. No
-registres datos reales allí ni asumas que se guardan en Firestore. La suite
-activa ofrece a Control de Estudios el asistente, documentos y correo. Las
-reglas `firestore.rules` deniegan el acceso directo desde clientes; el servidor
-usa el SDK Admin para las funciones que ya están implementadas.
+El módulo de Control de Estudios permite guardar asistencia, permisos y reportes
+de pago en Firestore. Solo las cuentas autorizadas de Dirección y Control de
+Estudios pueden listar, crear o actualizar registros; la interfaz lista los 100
+más recientes. Los reportes de pago almacenan referencia, banco, monto, moneda,
+fecha y concepto, pero no admiten comprobantes, no consultan SAA, no verifican
+transferencias ni emiten facturas. Para marcar un pago como verificado se exige
+el número de factura emitido por la institución. Usa datos ficticios hasta que
+la institución confirme que el aviso de privacidad aprobado y las reglas de
+conservación cubren estos registros.
+
+Secretaría y Dirección comparten en Firestore el borrador actual del documento,
+los avisos y los hitos de cartelera. Si aparece un error de sincronización, los
+cambios pueden permanecer solo en el navegador y no deben considerarse
+compartidos. El uso de Firestore está sujeto a las cuotas gratuitas del proyecto
+y a su configuración; supervisa el uso en Firebase y no habilites facturación
+para esta demostración. Las reglas `firestore.rules` deniegan el acceso directo
+desde clientes; las rutas protegidas del servidor usan el SDK Admin.
 
 ## Correo institucional
 

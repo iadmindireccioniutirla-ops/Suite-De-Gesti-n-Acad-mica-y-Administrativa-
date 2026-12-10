@@ -245,10 +245,7 @@ export function ControlStudiesModule({ onNavigate }: ControlStudiesModuleProps) 
         cache: 'no-store',
         body: JSON.stringify(body),
       });
-      const data = (await response.json()) as {
-        error?: string;
-        notification?: { sent?: boolean; error?: string };
-      };
+      const data = (await response.json()) as { error?: string };
       if (!response.ok) {
         throw new Error(data.error || 'No se pudo guardar el registro.');
       }
@@ -273,17 +270,10 @@ export function ControlStudiesModule({ onNavigate }: ControlStudiesModuleProps) 
       setPaymentAmount('');
       setPaymentCurrency('VES');
       setPaymentDate('');
-      if (data.notification?.sent) {
-        setRecordNotice('Registro guardado; aviso enviado a Dirección y Control de Estudios.');
-        setRecordNoticeWarning(false);
-      } else {
-        setRecordNotice(
-          `Registro guardado, pero no se pudo enviar el aviso a Gmail: ${
-            data.notification?.error || 'revise la conexión de Correo Institucional.'
-          }`,
-        );
-        setRecordNoticeWarning(true);
-      }
+      setRecordNotice(
+        'Registro guardado en Firebase y disponible para las cuentas autorizadas de Dirección y Control de Estudios.',
+      );
+      setRecordNoticeWarning(false);
       setRefreshRecords((value) => value + 1);
     } catch (error: unknown) {
       setRecordError(
@@ -448,10 +438,10 @@ export function ControlStudiesModule({ onNavigate }: ControlStudiesModuleProps) 
               </p>
               <button
                 type="button"
-                onClick={() => onNavigate('schedules')}
+                onClick={() => onNavigate('assistant')}
                 className="text-sm font-medium text-[#8B0000] underline underline-offset-2"
               >
-                Abrir Horarios y Carga de la suite
+                Consultar al Asistente de Control de Estudios
               </button>
             </article>
           )}
@@ -499,10 +489,10 @@ export function ControlStudiesModule({ onNavigate }: ControlStudiesModuleProps) 
               </p>
               <button
                 type="button"
-                onClick={() => onNavigate('bulletin')}
+                onClick={() => onNavigate('assistant')}
                 className="text-sm font-medium text-[#8B0000] underline underline-offset-2"
               >
-                Revisar Cartelera y Trámites
+                Consultar el procedimiento con el Asistente
               </button>
             </article>
           )}
@@ -820,7 +810,7 @@ export function ControlStudiesModule({ onNavigate }: ControlStudiesModuleProps) 
                       </div>
                     </div>
                     <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
-                      La carga de comprobantes está temporalmente desactivada para mantener el servicio en el plan gratuito. El registro quedará en revisión; el comprobante no se guardará en la suite.
+                      Este módulo no adjunta ni almacena comprobantes y no consulta el SAA. Verifique los pagos por los canales institucionales; un reporte guardado aquí no confirma una transferencia.
                     </p>
                   </>
                 )}

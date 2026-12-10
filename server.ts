@@ -36,6 +36,18 @@ import {
   getAssistantAreaPreference,
   setAssistantAreaPreference,
 } from './server/workspacePreferences';
+import { getFirestoreDatabase } from './server/firestore';
+import {
+  isControlRecordKind,
+  parseControlRecordStatus,
+  parseNewControlStudyRecord,
+  requiresInstitutionInvoice,
+} from './server/controlStudies';
+import {
+  getSharedSecretariatWorkspace,
+  parseSharedSecretariatWorkspace,
+  saveSharedSecretariatWorkspace,
+} from './server/secretariatWorkspace';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -367,6 +379,200 @@ async function startServer() {
     } catch (err) {
       console.error('[workspace/assistant-area] No se pudo guardar la preferencia:', err);
       res.status(503).json({ error: 'No se pudo guardar el área sincronizada en Firebase.' });
+    }
+  });
+
+  const requireWorkspaceRoles = (
+    req: Request,
+    res: Response,
+    allowedRoles: WorkspaceRole[],
+    message: string,
+  ): string | null => {
+    const email = getAuthenticatedEmail(req);
+    if (!email) {
+      res.status(401).json({ error: 'Inicie sesión para acceder a este espacio.' });
+      return null;
+    }
+    const roles = resolveRolesForEmail(email);
+    if (!roles?.some((role) => allowedRoles.includes(role))) {
+      res.status(403).json({ error: message });
+      return null;
+    }
+    return email;
+  };
+
+  app.get('/api/control-studies/records', async (req: Request, res: Response) => {
+    const email = requireWorkspaceRoles(
+      req,
+      res,
+      ['direction', 'control-studies'],
+      'Solo Dirección y Control de Estudios pueden consultar estos registros.',
+    );
+    if (!email) return;
+
+    try {
+      const snapshot = await getFirestoreDatabase()
+        .collection('controlStudyRecords')
+        .orderBy('createdAt', 'desc')
+        .limit(100)
+        .get();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        records: snapshot.docs.map((document) => ({
+          id: document.id,
+          ...document.data(),
+        })),
+      });
+    } catch (error) {
+      console.error('[control-studies/records] No se pudieron consultar los registros:', error);
+      res.status(503).json({ error: 'No se pudieron consultar los registros en Firebase.' });
+    }
+  });
+
+  app.post('/api/control-studies/records', async (req: Request, res: Response) => {
+    const email = requireWorkspaceRoles(
+      req,
+      res,
+      ['direction', 'control-studies'],
+      'Solo Dirección y Control de Estudios pueden crear estos registros.',
+    );
+    if (!email) return;
+
+    const parsed = parseNewControlStudyRecord(req.body);
+    if ('error' in parsed) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+
+    try {
+      const document = await getFirestoreDatabase()
+        .collection('controlStudyRecords')
+        .add({
+          ...parsed.record,
+          createdBy: email,
+        });
+      res.status(201).json({ id: document.id });
+    } catch (error) {
+      console.error('[control-studies/records] No se pudo guardar el registro:', error);
+      res.status(503).json({ error: 'No se pudo guardar el registro en Firebase.' });
+    }
+  });
+
+  app.patch(
+    '/api/control-studies/records/:kind/:id/status',
+    async (req: Request, res: Response) => {
+      const email = requireWorkspaceRoles(
+        req,
+        res,
+        ['direction', 'control-studies'],
+        'Solo Dirección y Control de Estudios pueden actualizar estos registros.',
+      );
+      if (!email) return;
+
+      const kind = req.params.kind;
+      const id = req.params.id;
+      if (!isControlRecordKind(kind) || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) {
+        res.status(400).json({ error: 'El tipo o identificador del registro no es válido.' });
+        return;
+      }
+      const status = parseControlRecordStatus(kind, req.body?.status);
+      if (!status) {
+        res.status(400).json({ error: 'El estado solicitado no es válido para este registro.' });
+        return;
+      }
+
+      const invoiceNumber =
+        typeof req.body?.invoiceNumber === 'string' ? req.body.invoiceNumber.trim() : '';
+      if (requiresInstitutionInvoice(kind, status) && !invoiceNumber) {
+        res.status(400).json({
+          error: 'Ingrese el número de factura emitido por la institución antes de verificar el pago.',
+        });
+        return;
+      }
+      if (invoiceNumber.length > 64) {
+        res.status(400).json({ error: 'El número de factura no puede superar 64 caracteres.' });
+        return;
+      }
+
+      try {
+        const document = getFirestoreDatabase()
+          .collection('controlStudyRecords')
+          .doc(id);
+        const snapshot = await document.get();
+        if (!snapshot.exists || snapshot.data()?.kind !== kind) {
+          res.status(404).json({ error: 'No se encontró el registro solicitado.' });
+          return;
+        }
+        await document.update({
+          status,
+          updatedAt: new Date().toISOString(),
+          ...(requiresInstitutionInvoice(kind, status) ? { invoiceNumber } : {}),
+          updatedBy: email,
+        });
+        res.json({ ok: true });
+      } catch (error) {
+        console.error('[control-studies/records] No se pudo actualizar el estado:', error);
+        res.status(503).json({ error: 'No se pudo actualizar el estado en Firebase.' });
+      }
+    },
+  );
+
+  app.get('/api/secretariat/shared-workspace', async (req: Request, res: Response) => {
+    const email = requireWorkspaceRoles(
+      req,
+      res,
+      ['direction', 'secretariat'],
+      'Solo Dirección y Secretaría pueden acceder al espacio compartido de Secretaría.',
+    );
+    if (!email) return;
+
+    try {
+      const data = await getSharedSecretariatWorkspace();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(data);
+    } catch (error) {
+      console.error('[secretariat/shared-workspace] No se pudo consultar Firebase:', error);
+      res.status(503).json({ error: 'No se pudo consultar el espacio de Secretaría en Firebase.' });
+    }
+  });
+
+  app.put('/api/secretariat/shared-workspace', async (req: Request, res: Response) => {
+    const email = requireWorkspaceRoles(
+      req,
+      res,
+      ['direction', 'secretariat'],
+      'Solo Dirección y Secretaría pueden actualizar el espacio compartido de Secretaría.',
+    );
+    if (!email) return;
+
+    const expectedRevision = req.body?.expectedRevision;
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+      res.status(400).json({ error: 'La versión del espacio compartido no es válida.' });
+      return;
+    }
+    const parsed = parseSharedSecretariatWorkspace(req.body?.workspace);
+    if ('error' in parsed) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+
+    try {
+      const result = await saveSharedSecretariatWorkspace(
+        parsed.workspace,
+        expectedRevision as number,
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      if (!result.saved) {
+        res.status(409).json({
+          error: 'El espacio cambió desde otro dispositivo. Recargue la versión compartida antes de editar.',
+          revision: result.revision,
+        });
+        return;
+      }
+      res.json({ ok: true, revision: result.revision });
+    } catch (error) {
+      console.error('[secretariat/shared-workspace] No se pudo guardar en Firebase:', error);
+      res.status(503).json({ error: 'No se pudo guardar el espacio de Secretaría en Firebase.' });
     }
   });
 

@@ -67,19 +67,17 @@
       <p class="updated">Última actualización: 10 de diciembre de 2026</p>
 
       <p class="notice">
-        Este aviso describe el funcionamiento y tratamiento de datos previsto para esta Suite.
-        Es un borrador informativo y debe ser revisado y aprobado por las autoridades del
-        IUTIRLA antes de considerarse la política institucional definitiva o usarse para una
-        verificación de Google OAuth.
+        Antes de incorporar datos reales, la institución debe confirmar que el alcance aquí
+        descrito coincide con el aviso aprobado y con sus reglas de conservación y acceso.
+        Para pruebas y demostraciones, utilice datos ficticios.
       </p>
 
       <h2>Responsable y contacto</h2>
       <p>
         La Suite es una herramienta administrativa de la Extensión Puerto Ordaz del IUTIRLA.
         Para consultas sobre privacidad, acceso o corrección de información, escriba a
-        <a href="mailto:iadmindireccioniutirla@gmail.com">iadmindireccioniutirla@gmail.com</a>.
-        La institución debe confirmar y publicar el contacto formal responsable del tratamiento
-        antes de aprobar este aviso.
+        <a href="mailto:iadmindireccioniutirla@gmail.com">iadmindireccioniutirla@gmail.com</a>
+        y solicite derivación a la autoridad institucional responsable.
       </p>
 
       <h2>Información que puede procesar la Suite</h2>
@@ -90,9 +88,22 @@
         </li>
         <li>
           Información que el personal introduce en los módulos, como horarios, avisos,
-          documentos y registros administrativos. La ubicación y sincronización dependen de la
-          función: parte de la información se conserva en el almacenamiento local del navegador
-          y no se comparte automáticamente entre dispositivos.
+          documentos y registros administrativos. El borrador de documento, los avisos y los
+          hitos de Secretaría se guardan en Firestore y se comparten entre cuentas autorizadas
+          de Secretaría y Dirección.
+        </li>
+        <li>
+          Registros de asistencia y permisos de docentes, además de reportes de pago con nombre,
+          identificación, referencia, banco, monto, moneda, fecha y concepto. Se guardan en
+          Firestore y su consulta y actualización están limitadas a las cuentas autorizadas de
+          Dirección y Control de Estudios. La Suite no recibe comprobantes de pago en ese módulo,
+          no consulta el SAA ni verifica transferencias o emite facturas. También conserva la
+          cuenta institucional que creó o actualizó cada registro y las fechas de esos cambios.
+        </li>
+        <li>
+          Otros datos de trabajo, como horarios, historial del asistente y algunos estados de
+          interfaz, pueden permanecer solo en el almacenamiento local del navegador y no
+          sincronizarse entre dispositivos.
         </li>
         <li>
           La preferencia del área activa de la cuenta administradora (Dirección, Coordinación,
@@ -137,7 +148,8 @@
         La información se utiliza para autenticar al personal autorizado, ofrecer las funciones
         administrativas solicitadas, mantener la seguridad y generar respuestas del asistente
         cuando se utiliza. Firebase presta funciones de autenticación, guarda la preferencia del
-        área activa de la cuenta administradora y almacena tokens de Gmail cifrados; Render aloja
+        área activa, los registros autorizados de Control de Estudios, el espacio compartido de
+        Secretaría y los tokens de Gmail cifrados; Render aloja
         la aplicación; Google procesa la autorización y el envío solicitado;
         y Google Gemini procesa las consultas que se envían al asistente. Los servicios externos
         procesan información conforme a sus propios términos y políticas. La Suite no vende datos
@@ -148,9 +160,10 @@
       <p>
         Algunos datos permanecen en el almacenamiento local del navegador hasta que se borren
         los datos del sitio o se restablezca el navegador; por ello pueden no aparecer en otros
-        dispositivos. La autenticación y las funciones conectadas pueden depender de Firebase y
-        de la configuración del servicio. El acceso debe limitarse a las cuentas institucionales
-        autorizadas. Ningún sistema conectado a Internet puede garantizar seguridad absoluta.
+        dispositivos. Los datos compartidos y registros administrativos se guardan en Firestore
+        y dependen de la configuración de Firebase. El acceso debe limitarse a las cuentas
+        institucionales autorizadas. Ningún sistema conectado a Internet puede garantizar
+        seguridad absoluta.
       </p>
       <p>
         La institución debe definir los plazos de conservación, copias de seguridad y eliminación

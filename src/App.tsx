@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { AssistantModule } from './components/AssistantModule';
 import { BulletinProceduresModule } from './components/BulletinProceduresModule';
+import { ControlStudiesModule } from './components/ControlStudiesModule';
 import { DashboardModule } from './components/DashboardModule';
 import { DocumentsModule } from './components/DocumentsModule';
 import { InstitutionalLogo } from './components/InstitutionalMedia';
@@ -148,14 +149,9 @@ function isAssistantArea(value: unknown): value is AssistantArea {
 }
 
 function defaultModuleForRole(role: PrimaryRole): ModuleId {
-  if (role === 'control-studies') return 'assistant';
+  if (role === 'control-studies') return 'control-study';
   if (role === 'secretariat') return 'documents';
   return 'dashboard';
-}
-
-function sanitizeModuleForRole(module: ModuleId): ModuleId {
-  if (module === 'control-study') return 'assistant';
-  return module;
 }
 
 const DEFAULT_DRAFT: OfficialDocumentDraft = {
@@ -186,6 +182,12 @@ const CONTROL_STUDY_NAV_ITEMS: Array<{
   { id: 'assistant', label: 'Asistente IA', icon: Sparkles },
 ];
 
+const CONTROL_STUDY_RECORDS_NAV_ITEM = {
+  id: 'control-study',
+  label: 'Control de Estudios',
+  icon: CalendarDays,
+} as const;
+
 const SECRETARIAT_NAV_ITEMS: Array<{
   id: ModuleId;
   label: string;
@@ -211,15 +213,23 @@ export default function App() {
   const effectiveRole: PrimaryRole = canSwitchAreas ? inspectedRole : accountRole;
 
   const navItems = useMemo(() => {
-    if (canSwitchAreas) return ALL_NAV_ITEMS;
-    if (effectiveRole === 'control-studies') return CONTROL_STUDY_NAV_ITEMS;
+    if (canSwitchAreas) return [...ALL_NAV_ITEMS, CONTROL_STUDY_RECORDS_NAV_ITEM];
+    if (effectiveRole === 'control-studies') {
+      return [...CONTROL_STUDY_NAV_ITEMS, CONTROL_STUDY_RECORDS_NAV_ITEM];
+    }
     if (effectiveRole === 'secretariat') return SECRETARIAT_NAV_ITEMS;
+    if (effectiveRole === 'direction') {
+      return [...ALL_NAV_ITEMS, CONTROL_STUDY_RECORDS_NAV_ITEM];
+    }
     return ALL_NAV_ITEMS;
   }, [canSwitchAreas, effectiveRole]);
 
+  const isSecretariatSharedRole =
+    effectiveRole === 'direction' || effectiveRole === 'secretariat';
+
   const [activeModule, setActiveModule] = useState<ModuleId>(() => {
     const initialRole = resolveAccountRole(readValidSession());
-    if (initialRole === 'control-studies') return 'assistant';
+    if (initialRole === 'control-studies') return 'control-study';
     if (initialRole === 'secretariat') return 'documents';
     return 'dashboard';
   });
@@ -246,7 +256,24 @@ export default function App() {
   const [docDraft, setDocDraft] = useState<OfficialDocumentDraft>(() =>
     readStorage(STORAGE_KEYS.draft, DEFAULT_DRAFT),
   );
+  const [secretariatSyncStatus, setSecretariatSyncStatus] = useState<
+    'idle' | 'loading' | 'ready' | 'error'
+  >('idle');
+  const [secretariatSavePending, setSecretariatSavePending] = useState(false);
+  const [secretariatSyncError, setSecretariatSyncError] = useState<string | null>(null);
+  const [secretariatSyncConflict, setSecretariatSyncConflict] = useState(false);
+  const [secretariatSaveAttempt, setSecretariatSaveAttempt] = useState(0);
+  const secretariatRevisionRef = useRef(0);
+  const secretariatSaveInProgressRef = useRef(false);
+  const lastSharedSecretariatSnapshotRef = useRef('');
+  const currentSharedSecretariatSnapshotRef = useRef('');
   const [mailComposeDraft, setMailComposeDraft] = useState<MailComposeDraft | null>(null);
+
+  currentSharedSecretariatSnapshotRef.current = JSON.stringify({
+    documentDraft: docDraft,
+    milestones,
+    notices,
+  });
 
   const getChatKeyForCurrentUser = (area: AssistantArea, role: PrimaryRole): string => {
     if (role === 'control-studies' || area === 'control_estudios') {
@@ -333,6 +360,237 @@ export default function App() {
       // ignore storage quota issues
     }
   }, [docDraft]);
+
+  useEffect(() => {
+    if (!session || !isSecretariatSharedRole) {
+      setSecretariatSyncStatus('idle');
+      setSecretariatSyncError(null);
+      setSecretariatSyncConflict(false);
+      setSecretariatSavePending(false);
+      return;
+    }
+
+    let active = true;
+    setSecretariatSyncStatus('loading');
+    setSecretariatSyncError(null);
+    setSecretariatSyncConflict(false);
+    setSecretariatSavePending(false);
+
+    const loadSharedWorkspace = async () => {
+      try {
+        const response = await fetch('/api/secretariat/shared-workspace', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        const data = (await response.json()) as {
+          workspace?: {
+            documentDraft: OfficialDocumentDraft;
+            milestones: CalendarMilestone[];
+            notices: BulletinNotice[];
+          } | null;
+          revision?: number;
+          error?: string;
+        };
+        if (!response.ok || !Number.isSafeInteger(data.revision)) {
+          throw new Error(data.error || 'No se pudo consultar el espacio compartido de Secretaría.');
+        }
+        if (!active) return;
+
+        if (data.workspace) {
+          setDocDraft(data.workspace.documentDraft);
+          setMilestones(data.workspace.milestones);
+          setNotices(data.workspace.notices);
+          secretariatRevisionRef.current = data.revision as number;
+          lastSharedSecretariatSnapshotRef.current = JSON.stringify(data.workspace);
+          setSecretariatSavePending(false);
+        } else {
+          const initialWorkspace = {
+            documentDraft: readStorage(STORAGE_KEYS.draft, DEFAULT_DRAFT),
+            milestones: readStorage(STORAGE_KEYS.milestones, INITIAL_CALENDAR_MILESTONES),
+            notices: readStorage(STORAGE_KEYS.notices, INITIAL_NOTICES),
+          };
+          const seedResponse = await fetch('/api/secretariat/shared-workspace', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            cache: 'no-store',
+            body: JSON.stringify({ workspace: initialWorkspace, expectedRevision: data.revision }),
+          });
+          const seedData = (await seedResponse.json()) as { revision?: number; error?: string };
+          if (!seedResponse.ok || !Number.isSafeInteger(seedData.revision)) {
+            throw new Error(seedData.error || 'No se pudo inicializar el espacio de Secretaría en Firebase.');
+          }
+          if (!active) return;
+          secretariatRevisionRef.current = seedData.revision as number;
+          lastSharedSecretariatSnapshotRef.current = JSON.stringify(initialWorkspace);
+        }
+
+        if (active) {
+          setSecretariatSavePending(false);
+          setSecretariatSyncStatus('ready');
+        }
+      } catch (error) {
+        if (!active) return;
+        setSecretariatSyncError(
+          error instanceof Error
+            ? error.message
+            : 'No se pudo sincronizar el espacio de Secretaría con Firebase.',
+        );
+        setSecretariatSyncStatus('error');
+      }
+    };
+
+    void loadSharedWorkspace();
+    return () => {
+      active = false;
+    };
+  }, [session, isSecretariatSharedRole]);
+
+  useEffect(() => {
+    if (!session || !isSecretariatSharedRole || secretariatSyncStatus !== 'ready') return;
+
+    let active = true;
+    let requestPending = false;
+    const refreshSharedWorkspace = async () => {
+      if (requestPending || secretariatSaveInProgressRef.current) return;
+      requestPending = true;
+      try {
+        const response = await fetch('/api/secretariat/shared-workspace', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        const data = (await response.json()) as {
+          workspace?: {
+            documentDraft: OfficialDocumentDraft;
+            milestones: CalendarMilestone[];
+            notices: BulletinNotice[];
+          } | null;
+          revision?: number;
+          error?: string;
+        };
+        if (!response.ok || !Number.isSafeInteger(data.revision)) {
+          throw new Error(data.error || 'No se pudo actualizar el espacio compartido de Secretaría.');
+        }
+        if (!active || (data.revision as number) <= secretariatRevisionRef.current) return;
+
+        if (currentSharedSecretariatSnapshotRef.current !== lastSharedSecretariatSnapshotRef.current) {
+          setSecretariatSyncConflict(true);
+          setSecretariatSyncError(
+            'Otra sesión guardó cambios en Secretaría mientras este navegador tenía cambios pendientes.',
+          );
+          setSecretariatSyncStatus('error');
+          return;
+        }
+        if (!data.workspace) {
+          throw new Error('Firebase reportó una versión de Secretaría sin contenido.');
+        }
+
+        setDocDraft(data.workspace.documentDraft);
+        setMilestones(data.workspace.milestones);
+        setNotices(data.workspace.notices);
+        secretariatRevisionRef.current = data.revision as number;
+        lastSharedSecretariatSnapshotRef.current = JSON.stringify(data.workspace);
+      } catch (error) {
+        if (!active) return;
+        setSecretariatSyncError(
+          error instanceof Error
+            ? error.message
+            : 'No se pudo actualizar el espacio compartido de Secretaría.',
+        );
+        setSecretariatSyncStatus('error');
+      } finally {
+        requestPending = false;
+      }
+    };
+
+    const intervalId = window.setInterval(() => void refreshSharedWorkspace(), 15000);
+    window.addEventListener('focus', refreshSharedWorkspace);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', refreshSharedWorkspace);
+    };
+  }, [session, isSecretariatSharedRole, secretariatSyncStatus]);
+
+  useEffect(() => {
+    if (!session || !isSecretariatSharedRole || secretariatSyncStatus !== 'ready') return;
+
+    const workspace = { documentDraft: docDraft, milestones, notices };
+    const snapshot = JSON.stringify(workspace);
+    if (snapshot === lastSharedSecretariatSnapshotRef.current) return;
+
+    setSecretariatSavePending(true);
+    let active = true;
+    let requestStarted = false;
+    const timer = window.setTimeout(() => {
+      if (secretariatSaveInProgressRef.current) return;
+      secretariatSaveInProgressRef.current = true;
+      requestStarted = true;
+
+      const saveSharedWorkspace = async () => {
+        try {
+          const response = await fetch('/api/secretariat/shared-workspace', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            cache: 'no-store',
+            body: JSON.stringify({
+              workspace,
+              expectedRevision: secretariatRevisionRef.current,
+            }),
+          });
+          const data = (await response.json()) as { revision?: number; error?: string };
+          if (response.status === 409) {
+            setSecretariatSyncConflict(true);
+            throw new Error(
+              'Otra sesión guardó cambios en Secretaría. Tus cambios locales siguen visibles, pero no se sobrescribieron en Firebase; conserva lo necesario y vuelve a cargar la Suite para resolver el conflicto.',
+            );
+          }
+          if (!response.ok || !Number.isSafeInteger(data.revision)) {
+            throw new Error(data.error || 'No se pudo guardar el espacio compartido de Secretaría.');
+          }
+          if (!active) return;
+          secretariatRevisionRef.current = data.revision as number;
+          lastSharedSecretariatSnapshotRef.current = snapshot;
+          setSecretariatSavePending(false);
+        } catch (error) {
+          if (!active) return;
+          setSecretariatSavePending(false);
+          setSecretariatSyncError(
+            error instanceof Error
+              ? error.message
+              : 'No se pudo guardar el espacio de Secretaría en Firebase.',
+          );
+          setSecretariatSyncStatus('error');
+        } finally {
+          secretariatSaveInProgressRef.current = false;
+          if (
+            active &&
+            secretariatSyncStatus === 'ready' &&
+            currentSharedSecretariatSnapshotRef.current !== lastSharedSecretariatSnapshotRef.current
+          ) {
+            setSecretariatSaveAttempt((attempt) => attempt + 1);
+          }
+        }
+      };
+
+      void saveSharedWorkspace();
+    }, 500);
+    return () => {
+      if (!requestStarted) {
+        active = false;
+        window.clearTimeout(timer);
+      }
+    };
+  }, [
+    session,
+    isSecretariatSharedRole,
+    secretariatSyncStatus,
+    docDraft,
+    milestones,
+    notices,
+    secretariatSaveAttempt,
+  ]);
 
   useEffect(() => {
     try {
@@ -444,14 +702,14 @@ export default function App() {
         'Ingreso institucional registrado: 07:30 AM.',
         'Horario: Informática, Segundo Trimestre.',
         ...controlStudySchedule,
-        'Los registros de asistencia, permisos y pagos no están habilitados en la interfaz activa; no afirmes que se consultaron o guardaron.',
-        'Avales/facturas: la emisión oficial requiere validación institucional.',
+        'La Suite permite a las cuentas autorizadas de Dirección y Control de Estudios guardar y consultar registros de asistencia, permisos y reportes de pago en Firestore. No afirmes que consultaste un registro concreto salvo que el usuario haya incluido sus datos en esta conversación.',
+        'Los reportes de pago no adjuntan comprobantes, no consultan SAA ni verifican transferencias. La emisión oficial de avales o facturas requiere validación institucional.',
         'Asistencia y permisos: no hay requisitos específicos confirmados; usar [DATO PENDIENTE DE CONFIRMAR].',
       );
     } else if (assistantArea === 'secretaria') {
       contextLines.push(
         'Funciones visibles: preparación de documentos, cartelera/trámites y correo institucional de solo envío.',
-        'Los borradores, avisos e hitos de esta suite se guardan en el navegador y no se sincronizan entre dispositivos.',
+        'El borrador de documento, los avisos y los hitos se sincronizan mediante Firestore entre las cuentas autorizadas de Secretaría y Dirección; si la Suite muestra un error de sincronización, no afirmes que los cambios quedaron compartidos.',
         'No afirmes que un documento fue enviado, registrado o aprobado sin confirmación explícita.',
       );
     } else if (assistantArea === 'coordinacion') {
@@ -478,13 +736,7 @@ export default function App() {
     setAssistantArea(nextArea);
     setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, nextRole), []));
 
-    if (nextRole === 'control-studies') {
-      setActiveModule('assistant');
-    } else if (nextRole === 'secretariat') {
-      setActiveModule('documents');
-    } else {
-      setActiveModule('dashboard');
-    }
+    setActiveModule(defaultModuleForRole(nextRole));
   };
 
   const handleLogout = async () => {
@@ -504,7 +756,10 @@ export default function App() {
     }
   };
 
-  const handleSwitchAreaAsAdmin = async (targetRole: PrimaryRole) => {
+  const handleSwitchAreaAsAdmin = async (
+    targetRole: PrimaryRole,
+    targetModule?: ModuleId,
+  ) => {
     if (!canSwitchAreas || areaPreferenceSavingRef.current) return;
     const nextArea = mapRoleToAssistantArea(targetRole);
     areaPreferenceSavingRef.current = true;
@@ -527,7 +782,7 @@ export default function App() {
       setInspectedRole(targetRole);
       setAssistantArea(nextArea);
       setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, targetRole), []));
-      setActiveModule(defaultModuleForRole(targetRole));
+      setActiveModule(targetModule ?? defaultModuleForRole(targetRole));
     } catch (error) {
       setAreaPreferenceError(
         error instanceof Error
@@ -541,14 +796,17 @@ export default function App() {
   };
 
   const handleNavigate = (module: ModuleId) => {
-    const safeModule = sanitizeModuleForRole(module);
-    if (safeModule !== 'schedules') {
+    if (module === 'control-study') {
+      if (canSwitchAreas && effectiveRole !== 'control-studies') {
+        void handleSwitchAreaAsAdmin('control-studies', 'control-study');
+        return;
+      }
+      if (effectiveRole !== 'direction' && effectiveRole !== 'control-studies') return;
+    }
+    if (module !== 'schedules') {
       setScheduleSpecialtyFilter('Todas');
     }
-    if (module === 'control-study' && canSwitchAreas) {
-      void handleSwitchAreaAsAdmin('control-studies');
-    }
-    setActiveModule(safeModule);
+    setActiveModule(module);
     setMobileMenuOpen(false);
   };
 
@@ -645,7 +903,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
     return <LoginScreen initialError={loginError} onAuthenticated={handleAuthenticated} />;
   }
 
-  const safeActiveModule = sanitizeModuleForRole(activeModule);
+  const safeActiveModule = activeModule;
   const currentNavLabel =
     navItems.find((item) => item.id === safeActiveModule)?.label ??
     ALL_NAV_ITEMS.find((item) => item.id === safeActiveModule)?.label ??
@@ -842,72 +1100,117 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             </div>
           )}
 
-          {safeActiveModule === 'dashboard' &&
-            (effectiveRole === 'direction' || effectiveRole === 'coordination') && (
-            <DashboardModule
-              schedules={schedules}
-              conflicts={conflicts}
-              notices={notices}
-              milestones={milestones}
-              proceduresCount={STUDENT_PROCEDURES.length}
-              activeQuarter={DEFAULT_QUARTER}
-              onNavigate={handleNavigate}
-              onInspectSpecialtySchedule={handleInspectSpecialtySchedule}
-            />
-          )}
+          {isSecretariatSharedRole &&
+            secretariatSyncStatus === 'ready' &&
+            !secretariatSyncError && (
+              <p
+                role="status"
+                className="mb-5 text-xs text-slate-500"
+              >
+                {secretariatSavePending
+                  ? 'Guardando cambios compartidos de Secretaría en Firebase...'
+                  : 'Espacio compartido de Secretaría sincronizado con Firebase.'}
+              </p>
+            )}
 
-          {safeActiveModule === 'documents' && (
-            <DocumentsModule
-              draft={docDraft}
-              onChangeDraft={setDocDraft}
-              onSendByEmail={handleSendDocumentByEmail}
-            />
-          )}
+          {isSecretariatSharedRole &&
+            secretariatSyncStatus === 'error' &&
+            secretariatSyncError && (
+              <div
+                role="alert"
+                className="mb-5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+              >
+                No se pudo sincronizar Secretaría con Firebase: {secretariatSyncError}{' '}
+                {secretariatSyncConflict
+                  ? 'Los cambios de esta sesión siguen visibles, pero no se guardaron en la versión compartida. Conserva la información local antes de recargar.'
+                  : 'Los cambios pueden permanecer solo en este navegador; no se confirmó su sincronización.'}
+              </div>
+            )}
 
-          {safeActiveModule === 'mail' && (
-            <InstitutionalMailModule
-              workspace={effectiveRole}
-              initialDraft={mailComposeDraft}
-              onConsumeDraft={handleConsumeMailDraft}
-            />
-          )}
+          {isSecretariatSharedRole &&
+          secretariatSyncStatus !== 'ready' &&
+          secretariatSyncStatus !== 'error' ? (
+            <div
+              role="status"
+              className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-950"
+            >
+              Cargando el espacio compartido de Secretaría desde Firebase...
+            </div>
+          ) : (
+            <>
+              {safeActiveModule === 'dashboard' &&
+                (effectiveRole === 'direction' || effectiveRole === 'coordination') && (
+                  <DashboardModule
+                    schedules={schedules}
+                    conflicts={conflicts}
+                    notices={notices}
+                    milestones={milestones}
+                    proceduresCount={STUDENT_PROCEDURES.length}
+                    activeQuarter={DEFAULT_QUARTER}
+                    onNavigate={handleNavigate}
+                    onInspectSpecialtySchedule={handleInspectSpecialtySchedule}
+                  />
+                )}
 
-          {safeActiveModule === 'schedules' &&
-            (effectiveRole === 'direction' || effectiveRole === 'coordination') && (
-            <SchedulesModule
-              key={scheduleSpecialtyFilter}
-              entries={schedules}
-              conflicts={conflicts}
-              conflictingEntryIds={conflictingEntryIds}
-              initialSpecialtyFilter={scheduleSpecialtyFilter}
-              onAddEntry={handleAddSchedule}
-              onUpdateEntry={handleUpdateSchedule}
-              onDeleteEntry={handleDeleteSchedule}
-            />
-          )}
+              {safeActiveModule === 'control-study' &&
+                (effectiveRole === 'direction' || effectiveRole === 'control-studies') && (
+                  <ControlStudiesModule onNavigate={handleNavigate} />
+                )}
 
-          {safeActiveModule === 'bulletin' && effectiveRole !== 'control-studies' && (
-            <BulletinProceduresModule
-              milestones={milestones}
-              notices={notices}
-              onUpdateMilestone={handleUpdateMilestone}
-              onAddNotice={handleAddNotice}
-              onDeleteNotice={handleDeleteNotice}
-              onCreateDocumentFromProcedure={handleCreateDocFromProcedure}
-            />
-          )}
+              {safeActiveModule === 'documents' && (
+                <DocumentsModule
+                  draft={docDraft}
+                  onChangeDraft={setDocDraft}
+                  onSendByEmail={handleSendDocumentByEmail}
+                />
+              )}
 
-          {safeActiveModule === 'assistant' && (
-            <AssistantModule
-              messages={chatMessages}
-              workspaceContext={assistantWorkspaceContext}
-              assistantArea={assistantArea}
-              canChangeAssistantArea={canSwitchAreas}
-              areaPreferenceSaving={areaPreferenceSaving}
-              onChangeAssistantArea={handleAssistantAreaChange}
-              onUpdateMessages={setChatMessages}
-              onSendDraftToDocuments={handleSendAssistantDraft}
-            />
+              {safeActiveModule === 'mail' && (
+                <InstitutionalMailModule
+                  workspace={effectiveRole}
+                  initialDraft={mailComposeDraft}
+                  onConsumeDraft={handleConsumeMailDraft}
+                />
+              )}
+
+              {safeActiveModule === 'schedules' &&
+                (effectiveRole === 'direction' || effectiveRole === 'coordination') && (
+                  <SchedulesModule
+                    key={scheduleSpecialtyFilter}
+                    entries={schedules}
+                    conflicts={conflicts}
+                    conflictingEntryIds={conflictingEntryIds}
+                    initialSpecialtyFilter={scheduleSpecialtyFilter}
+                    onAddEntry={handleAddSchedule}
+                    onUpdateEntry={handleUpdateSchedule}
+                    onDeleteEntry={handleDeleteSchedule}
+                  />
+                )}
+
+              {safeActiveModule === 'bulletin' && effectiveRole !== 'control-studies' && (
+                <BulletinProceduresModule
+                  milestones={milestones}
+                  notices={notices}
+                  onUpdateMilestone={handleUpdateMilestone}
+                  onAddNotice={handleAddNotice}
+                  onDeleteNotice={handleDeleteNotice}
+                  onCreateDocumentFromProcedure={handleCreateDocFromProcedure}
+                />
+              )}
+
+              {safeActiveModule === 'assistant' && (
+                <AssistantModule
+                  messages={chatMessages}
+                  workspaceContext={assistantWorkspaceContext}
+                  assistantArea={assistantArea}
+                  canChangeAssistantArea={canSwitchAreas}
+                  areaPreferenceSaving={areaPreferenceSaving}
+                  onChangeAssistantArea={handleAssistantAreaChange}
+                  onUpdateMessages={setChatMessages}
+                  onSendDraftToDocuments={handleSendAssistantDraft}
+                />
+              )}
+            </>
           )}
         </main>
       </div>
