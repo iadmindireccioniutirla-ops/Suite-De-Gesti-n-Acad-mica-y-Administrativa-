@@ -104,15 +104,15 @@ function resolveAccountRole(session: SessionState | null): PrimaryRole {
   if (email === ADMIN_MASTER_EMAIL) {
     return 'direction';
   }
-  if (email.includes('secretaria') || session.roles.includes('secretariat')) {
-    return 'secretariat';
-  }
   if (
     email.includes('controldeestudio') ||
     email.includes('controlestudio') ||
     session.roles.some((r) => r === 'control-studies' || r === 'control_estudios')
   ) {
     return 'control-studies';
+  }
+  if (email.includes('secretaria') || session.roles.includes('secretariat')) {
+    return 'secretariat';
   }
   if (session.roles.includes('coordination')) return 'coordination';
   return 'direction';
@@ -257,6 +257,9 @@ export default function App() {
   const areaPreferenceRevisionRef = useRef(0);
   const [areaPreferenceError, setAreaPreferenceError] = useState<string | null>(null);
   const [areaPreferenceSaving, setAreaPreferenceSaving] = useState(false);
+  const [areaPreferenceLoaded, setAreaPreferenceLoaded] = useState(
+    () => !isAdminMasterAccount(readValidSession()),
+  );
 
   const [schedules, setSchedules] = useState<ScheduleEntry[]>(() =>
     readStorage(STORAGE_KEYS.schedules, INITIAL_SCHEDULES),
@@ -622,6 +625,7 @@ export default function App() {
   useEffect(() => {
     if (!canSwitchAreas || !session) return;
     let active = true;
+    setAreaPreferenceLoaded(false);
     const syncWorkspaceArea = async () => {
       if (areaPreferenceSavingRef.current) return;
       const requestRevision = areaPreferenceRevisionRef.current;
@@ -645,6 +649,7 @@ export default function App() {
           return;
         }
         setAreaPreferenceError(null);
+        setAreaPreferenceLoaded(true);
         if (assistantAreaRef.current !== data.assistantArea) {
           const nextRole = mapAssistantAreaToRole(data.assistantArea);
           assistantAreaRef.current = data.assistantArea;
@@ -657,6 +662,7 @@ export default function App() {
         }
       } catch (error) {
         if (active) {
+          setAreaPreferenceLoaded(false);
           setAreaPreferenceError(
             error instanceof Error
               ? error.message
@@ -748,6 +754,8 @@ export default function App() {
     setLoginError(null);
     setAreaPreferenceError(null);
     setAssistantArea(nextArea);
+    assistantAreaRef.current = nextArea;
+    setAreaPreferenceLoaded(!isAdminMasterAccount(nextSession));
     setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, nextRole), []));
 
     setActiveModule(defaultModuleForRole(nextRole));
@@ -795,6 +803,7 @@ export default function App() {
       assistantAreaRef.current = nextArea;
       setInspectedRole(targetRole);
       setAssistantArea(nextArea);
+      setAreaPreferenceLoaded(true);
       setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, targetRole), []));
       setActiveModule(targetModule ?? defaultModuleForRole(targetRole));
     } catch (error) {
@@ -827,6 +836,20 @@ export default function App() {
   const handleAssistantAreaChange = (nextArea: AssistantArea) => {
     if (!canSwitchAreas || nextArea === assistantArea) return;
     void handleSwitchAreaAsAdmin(mapAssistantAreaToRole(nextArea));
+  };
+
+  const handleSynchronizedAssistantArea = (nextArea: AssistantArea) => {
+    if (!canSwitchAreas || assistantAreaRef.current === nextArea) return;
+    const nextRole = mapAssistantAreaToRole(nextArea);
+    assistantAreaRef.current = nextArea;
+    setAssistantArea(nextArea);
+    setInspectedRole(nextRole);
+    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, nextRole), []));
+    setActiveModule((module) =>
+      module === 'assistant' ? module : defaultModuleForRole(nextRole),
+    );
+    setAreaPreferenceLoaded(true);
+    setAreaPreferenceError(null);
   };
 
   const handleInspectSpecialtySchedule = (specialty: Specialty) => {
@@ -1073,7 +1096,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
                       void handleSwitchAreaAsAdmin(e.target.value as PrimaryRole)
                     }
                     className="appearance-none bg-slate-100 hover:bg-slate-200/80 text-slate-800 font-sans text-xs font-medium pl-2.5 pr-6 py-1 rounded-md border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#8B0000]/30 cursor-pointer"
-                    disabled={areaPreferenceSaving}
+                    disabled={areaPreferenceSaving || !areaPreferenceLoaded}
                   >
                     <option value="direction">Dirección</option>
                     <option value="coordination">Coordinación</option>
@@ -1220,7 +1243,9 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
                   assistantArea={assistantArea}
                   canChangeAssistantArea={canSwitchAreas}
                   areaPreferenceSaving={areaPreferenceSaving}
+                  assistantAreaReady={areaPreferenceLoaded}
                   onChangeAssistantArea={handleAssistantAreaChange}
+                  onSynchronizedAssistantArea={handleSynchronizedAssistantArea}
                   onUpdateMessages={setChatMessages}
                   onSendDraftToDocuments={handleSendAssistantDraft}
                 />

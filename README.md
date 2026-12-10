@@ -87,7 +87,13 @@ servicio (el token debe ser secreto). El modelo predeterminado es
 Gemini sigue disponible si `AI_PROVIDER=gemini`, con `GEMINI_API_KEY`. Las cuotas
 y disponibilidad dependen del proveedor y de su plan.
 
-La conversación se envía al proveedor configurado para generar la respuesta.
+El servidor determina el área del asistente a partir del rol autenticado y, para
+la cuenta administradora compartida, de la preferencia actual guardada en
+Firestore. Confirma la selección antes de aceptar cada consulta; si otro
+dispositivo cambió el área, actualiza el panel y pide reenviar la consulta en
+lugar de responder con contexto de un área equivocada. Cada área usa sus propias
+instrucciones y sugerencias. La conversación se envía al proveedor configurado
+para generar la respuesta.
 
 ## Datos y privacidad
 

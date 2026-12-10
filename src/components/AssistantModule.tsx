@@ -19,9 +19,20 @@ interface AssistantModuleProps {
   assistantArea: AssistantArea;
   canChangeAssistantArea: boolean;
   areaPreferenceSaving: boolean;
+  assistantAreaReady: boolean;
   onChangeAssistantArea: (area: AssistantArea) => void;
+  onSynchronizedAssistantArea: (area: AssistantArea) => void;
   onUpdateMessages: (next: ChatMessage[]) => void;
   onSendDraftToDocuments: (draft: Partial<OfficialDocumentDraft>) => void;
+}
+
+function isAssistantArea(value: unknown): value is AssistantArea {
+  return (
+    value === 'direccion' ||
+    value === 'coordinacion' ||
+    value === 'control_estudios' ||
+    value === 'secretaria'
+  );
 }
 
 const DIRECTION_PROMPTS = [
@@ -61,14 +72,14 @@ const CONTROL_STUDY_PROMPTS = [
     title: 'Horario e ingreso oficial',
     subtitle: 'Ingreso 07:30 AM · Informática, Segundo Trimestre',
     prompt:
-      'Consulta el horario de Informática del Segundo Trimestre y la hora oficial de ingreso. Limítate a los bloques y materias registrados; si falta un dato, indícalo claramente.',
+        'Consulta el horario de Informática del Segundo Trimestre y la hora de ingreso indicada en el contexto. Limítate a los bloques y materias disponibles; señala cualquier dato pendiente.',
   },
   {
     index: '2',
     title: 'Pagos e instrucciones SAA',
-    subtitle: 'Comprobante máximo 6 MB · estado del registro local',
+    subtitle: 'Reportes en Firestore · sin verificación automática de pagos',
     prompt:
-      'Explica el procedimiento de pagos/SAA y los límites para comprobantes. Aclara que un registro hecho en esta Suite queda localmente guardado, no se envía al SAA ni se verifica automáticamente.',
+      'Explica cómo registrar en el módulo de Control de Estudios un reporte de pago y qué significan sus estados. Aclara que guardar el reporte no lo envía al SAA ni verifica la transferencia; la validación y factura corresponden al personal autorizado.',
   },
   {
     index: '3',
@@ -80,9 +91,9 @@ const CONTROL_STUDY_PROMPTS = [
   {
     index: '4',
     title: 'Asistencia, permisos y ayuda',
-    subtitle: 'No inventar requisitos ni normativa no confirmada',
+    subtitle: 'Guía de asistencia y permisos sin inventar normativa',
     prompt:
-      'Orienta sobre asistencia o permisos. Distingue las reglas confirmadas de las no disponibles; no inventes requisitos ni consecuencias y marca lo no confirmado como [DATO PENDIENTE DE CONFIRMAR].',
+      'Indícame cómo registrar una asistencia o permiso en el módulo de Control de Estudios. No inventes normativa ni consecuencias: marca como [DATO PENDIENTE DE CONFIRMAR] cualquier requisito institucional que no esté confirmado.',
   },
   {
     index: '5',
@@ -399,13 +410,16 @@ export function AssistantModule({
   assistantArea,
   canChangeAssistantArea,
   areaPreferenceSaving,
+  assistantAreaReady,
   onChangeAssistantArea,
+  onSynchronizedAssistantArea,
   onUpdateMessages,
   onSendDraftToDocuments,
 }: AssistantModuleProps) {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [areaSyncNotice, setAreaSyncNotice] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -429,7 +443,7 @@ export function AssistantModule({
 
   const sendMessage = async (promptText: string, baseMessages?: ChatMessage[]) => {
     const trimmed = promptText.trim();
-    if (!trimmed || isLoading) return;
+    if (!trimmed || isLoading || !assistantAreaReady || areaPreferenceSaving) return;
 
     const nowLabel = new Intl.DateTimeFormat('es-VE', {
       hour: '2-digit',
@@ -442,6 +456,41 @@ export function AssistantModule({
       activeBase.length > 0 &&
       activeBase[activeBase.length - 1].role === 'user';
 
+    setIsLoading(true);
+    setAreaSyncNotice(null);
+    if (canChangeAssistantArea) {
+      try {
+        const areaResponse = await fetch('/api/workspace/assistant-area', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        const areaData = (await areaResponse.json()) as {
+          assistantArea?: unknown;
+          error?: string;
+        };
+        if (!areaResponse.ok || !isAssistantArea(areaData.assistantArea)) {
+          throw new Error(areaData.error || 'No se pudo confirmar el área compartida antes de enviar.');
+        }
+        if (areaData.assistantArea !== assistantArea) {
+          onSynchronizedAssistantArea(areaData.assistantArea);
+          setInput(trimmed);
+          setAreaSyncNotice(
+            `El área compartida cambió a ${areaLabels[areaData.assistantArea]}. Ya actualicé el asistente; vuelve a enviar tu consulta.`,
+          );
+          setIsLoading(false);
+          return;
+        }
+      } catch (error) {
+        setAreaSyncNotice(
+          error instanceof Error
+            ? error.message
+            : 'No se pudo confirmar el área activa. No se envió la consulta.',
+        );
+        setIsLoading(false);
+        return;
+      }
+    }
+
     const userMsg: ChatMessage = {
       id: `msg-${Date.now()}-u`,
       role: 'user',
@@ -452,7 +501,6 @@ export function AssistantModule({
     const nextHistory = isRetryOnSameUser ? activeBase : [...activeBase, userMsg];
     onUpdateMessages(nextHistory);
     if (!baseMessages) setInput('');
-    setIsLoading(true);
 
     try {
       const historyPayload = buildValidHistory(
@@ -460,7 +508,7 @@ export function AssistantModule({
       );
 
       let res: Response | null = null;
-      let data: { reply?: string; error?: string } = {};
+      let data: { reply?: string; error?: string; assistantArea?: unknown } = {};
 
       for (let attempt = 1; attempt <= 2; attempt += 1) {
         res = await fetch('/api/assistant/chat', {
@@ -470,10 +518,24 @@ export function AssistantModule({
             message: trimmed,
             history: historyPayload,
             workspaceContext,
+            assistantArea,
           }),
         });
 
-        data = (await res.json()) as { reply?: string; error?: string };
+        data = (await res.json()) as {
+          reply?: string;
+          error?: string;
+          assistantArea?: unknown;
+        };
+
+        if (res.status === 409 && isAssistantArea(data.assistantArea)) {
+          onSynchronizedAssistantArea(data.assistantArea);
+          setInput(trimmed);
+          setAreaSyncNotice(
+            `El área activa cambió a ${areaLabels[data.assistantArea]} antes de procesar la consulta. Ya actualicé el asistente; vuelve a enviarla.`,
+          );
+          return;
+        }
 
         if (res.ok && data.reply) {
           break;
@@ -493,7 +555,7 @@ export function AssistantModule({
           role: 'model',
           text:
             data.error ||
-            'No fue posible obtener respuesta del servicio Gemini en este momento.',
+              'No fue posible obtener respuesta del proveedor de IA en este momento.',
           timestamp: nowLabel,
           error: true,
         };
@@ -562,7 +624,7 @@ export function AssistantModule({
           ? SECRETARIAT_PROMPTS
           : DIRECTION_PROMPTS;
   const areaLabel = areaLabels[assistantArea];
-  const assistantTitle = `Asistente IA de ${areaLabel} (Gemini)`;
+  const assistantTitle = `Asistente IA de ${areaLabel}`;
 
   return (
     <div className="space-y-5">
@@ -593,7 +655,7 @@ export function AssistantModule({
               <select
                 value={assistantArea}
                 onChange={(event) => onChangeAssistantArea(event.target.value as AssistantArea)}
-                disabled={areaPreferenceSaving}
+                disabled={areaPreferenceSaving || !assistantAreaReady}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#8B0000] focus:outline-none"
                 aria-label="Seleccionar área de respuesta del asistente"
               >
@@ -623,6 +685,16 @@ export function AssistantModule({
       <p className="-mt-3 text-[11px] text-slate-500">
         El área determina las instrucciones del asistente. La selección de la cuenta administradora se sincroniza entre dispositivos.
       </p>
+      {canChangeAssistantArea && !assistantAreaReady && (
+        <p role="status" className="text-sm text-sky-800">
+          Confirmando el área activa en Firebase. El chat permanecerá deshabilitado hasta que se sincronice.
+        </p>
+      )}
+      {areaSyncNotice && (
+        <p role="status" className="text-sm text-amber-800">
+          {areaSyncNotice}
+        </p>
+      )}
 
       {/* Menú operativo según el área seleccionada */}
       <section aria-label="Menú operativo rápido del asistente">
@@ -631,7 +703,7 @@ export function AssistantModule({
             <button
               key={item.index}
               type="button"
-              disabled={isLoading}
+              disabled={isLoading || !assistantAreaReady || areaPreferenceSaving}
               onClick={() => void sendMessage(item.prompt)}
               className="text-left bg-white border border-slate-200 rounded-lg p-4 hover:border-[#8B0000]/50 hover:bg-slate-50/70 transition-colors disabled:opacity-50"
             >
@@ -796,11 +868,12 @@ export function AssistantModule({
               }
             }}
             placeholder={`Escriba su instrucción para ${areaLabel} (Enter para enviar, Shift+Enter para salto de línea)...`}
+            disabled={isLoading || !assistantAreaReady || areaPreferenceSaving}
             className="flex-1 px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-[#8B0000]/20 focus:border-[#8B0000]"
           />
           <button
             type="submit"
-            disabled={isLoading || !input.trim()}
+            disabled={isLoading || !input.trim() || !assistantAreaReady || areaPreferenceSaving}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-medium text-white bg-[#8B0000] rounded-lg hover:bg-[#6E0000] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
             <Send className="w-3.5 h-3.5" />

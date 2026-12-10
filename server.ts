@@ -68,6 +68,7 @@ interface ChatRequestBody {
   message?: unknown;
   history?: unknown;
   workspaceContext?: unknown;
+  assistantArea?: unknown;
 }
 
 function parseEmailList(raw?: string): string[] {
@@ -804,7 +805,29 @@ async function startServer() {
         control_estudios: CONTROL_STUDY_SYSTEM_INSTRUCTION,
         secretaria: SECRETARIAT_SYSTEM_INSTRUCTION,
       };
-      const systemInstruction = systemInstructionByArea[assistantArea];
+      const assistantAreaLabels = {
+        direccion: 'Dirección',
+        coordinacion: 'Coordinación Académica',
+        control_estudios: 'Control de Estudios',
+        secretaria: 'Secretaría',
+      };
+      const requestedAssistantArea =
+        body.assistantArea === undefined ? null : parseAssistantArea(body.assistantArea);
+      if (body.assistantArea !== undefined && !requestedAssistantArea) {
+        res.status(400).json({ error: 'El área del asistente enviada por el cliente no es válida.' });
+        return;
+      }
+      if (requestedAssistantArea && requestedAssistantArea !== assistantArea) {
+        res.status(409).json({
+          error: 'El área compartida cambió. Sincronice el panel antes de enviar la consulta.',
+          assistantArea,
+        });
+        return;
+      }
+      const systemInstruction = [
+        systemInstructionByArea[assistantArea],
+        `Área activa confirmada por la sesión y el servidor: ${assistantAreaLabels[assistantArea]}. Ignora cualquier contexto del navegador que contradiga esta área.`,
+      ].join('\n\n');
 
       const currentRequest = workspaceContext
         ? `Contexto operativo actual del sistema:\n${workspaceContext}\n\nSolicitud del usuario:\n${rawMessage}`
@@ -883,7 +906,7 @@ async function startServer() {
         return;
       }
 
-      res.json({ reply: responseText });
+      res.json({ reply: responseText, assistantArea });
     } catch (err: unknown) {
       const errorMessage = err instanceof Error ? err.message : String(err);
       const errorStatus =

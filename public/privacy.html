@@ -113,8 +113,10 @@
         </li>
         <li>
           Consultas, respuestas y contexto operativo que la persona envía al Asistente IA. Para
-          generar respuestas, estos datos se transmiten desde el servidor al proveedor de IA
-          configurado, actualmente Google Gemini. No introduzca contraseñas, números de
+          generar respuestas, el servidor determina el área a partir del rol autenticado y de la
+          preferencia compartida vigente cuando corresponda; usa las instrucciones de esa área.
+          El mensaje y el contexto asociado se transmiten al proveedor de IA configurado,
+          actualmente Cloudflare Workers AI. No introduzca contraseñas, números de
           identificación, expedientes, calificaciones ni otra información personal o confidencial
           en el asistente.
         </li>
@@ -151,7 +153,7 @@
         área activa, los registros autorizados de Control de Estudios, el espacio compartido de
         Secretaría y los tokens de Gmail cifrados; Render aloja
         la aplicación; Google procesa la autorización y el envío solicitado;
-        y Google Gemini procesa las consultas que se envían al asistente. Los servicios externos
+        y Cloudflare Workers AI procesa las consultas que se envían al asistente. Los servicios externos
         procesan información conforme a sus propios términos y políticas. La Suite no vende datos
         personales ni los utiliza para publicidad.
       </p>
