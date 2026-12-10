@@ -1,453 +1,529 @@
-import { useState } from 'react';
-import type { FormEvent } from 'react';
-import { AlertCircle, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  GoogleAuthProvider,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  signOut,
-} from 'firebase/auth';
-import { InstitutionalLogo } from './InstitutionalMedia';
-import { firebaseAuth } from '../firebaseAuth';
-import type { WorkspaceRole } from '../types/academic';
+  CalendarDays,
+  Clock,
+  FileText,
+  GraduationCap,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  RotateCcw,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { AssistantModule } from './components/AssistantModule';
+import { BulletinProceduresModule } from './components/BulletinProceduresModule';
+import { ControlStudyModule } from './components/ControlStudyModule';
+import { DashboardModule } from './components/DashboardModule';
+import { DocumentsModule } from './components/DocumentsModule';
+import { InstitutionalLogo } from './components/InstitutionalMedia';
+import { LoginScreen } from './components/LoginScreen';
+import { SchedulesModule } from './components/SchedulesModule';
+import {
+  DEFAULT_QUARTER,
+  DOCUMENT_TEMPLATES,
+  INITIAL_CALENDAR_MILESTONES,
+  INITIAL_NOTICES,
+  INITIAL_SCHEDULES,
+  STUDENT_PROCEDURES,
+} from './data/initialData';
+import { SCHEDULE_DATA } from './data/iutirlaData';
+import type {
+  AssistantArea,
+  BulletinNotice,
+  CalendarMilestone,
+  ChatMessage,
+  ModuleId,
+  OfficialDocumentDraft,
+  ScheduleEntry,
+  Specialty,
+  StudentProcedure,
+  WorkspaceRole,
+} from './types/academic';
+import { detectScheduleConflicts } from './utils/scheduleConflicts';
 
-const INSTITUTIONAL_EMAIL = 'iadmindireccioniutirla@gmail.com';
-
-interface LoginScreenProps {
-  initialError?: string | null;
-  onAuthenticated: (email: string, expiresAt: number, roles: WorkspaceRole[]) => void;
-}
-
-interface LoginResponse {
-  authenticated: true;
+interface SessionState {
   email: string;
   expiresAt: number;
   roles: WorkspaceRole[];
 }
 
-class LoginApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
+const STORAGE_KEYS = {
+  schedules: 'iutirla_pzo_schedules_v1',
+  milestones: 'iutirla_pzo_milestones_v1',
+  notices: 'iutirla_pzo_notices_v1',
+  draft: 'iutirla_pzo_doc_draft_v1',
+  chat: 'iutirla_pzo_chat_v1',
+  controlStudyChat: 'iutirla_pzo_chat_control_study_v1',
+  assistantArea: 'iutirla_pzo_assistant_area_v1',
+  session: 'iutirla_pzo_session_v1',
+};
+
+function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
   }
 }
 
-const VALID_WORKSPACE_ROLES = new Set<string>([
-  'direction',
-  'coordination',
-  'control-studies',
-  'secretariat',
-]);
+function readValidSession(): SessionState | null {
+  const saved = readStorage<SessionState | null>(STORAGE_KEYS.session, null);
+  if (!saved || typeof saved.email !== 'string' || typeof saved.expiresAt !== 'number') {
+    return null;
+  }
+  if (Date.now() >= saved.expiresAt) {
+    try {
+      window.localStorage.removeItem(STORAGE_KEYS.session);
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  }
+  return saved;
+}
 
-function isAuthenticatedLoginResponse(value: unknown): value is LoginResponse {
-  if (typeof value !== 'object' || value === null) return false;
-  const response = value as Record<string, unknown>;
-  return (
-    response.authenticated === true &&
-    typeof response.email === 'string' &&
-    typeof response.expiresAt === 'number' &&
-    Array.isArray(response.roles) &&
-    response.roles.length > 0 &&
-    response.roles.every((role) => typeof role === 'string' && VALID_WORKSPACE_ROLES.has(role))
+function mapRolesToAssistantArea(roles: WorkspaceRole[]): AssistantArea {
+  if (roles.some((role) => role === 'control-studies' || role === 'control_estudios')) {
+    return 'control_estudios';
+  }
+  return 'direccion';
+}
+
+const DEFAULT_DRAFT: OfficialDocumentDraft = {
+  ...DOCUMENT_TEMPLATES.Memorando,
+  cityAndDate: 'Puerto Ordaz, Estado Bolívar, [FECHA]',
+};
+
+const NAV_ITEMS: Array<{
+  id: ModuleId;
+  label: string;
+  icon: typeof LayoutDashboard;
+}> = [
+  { id: 'dashboard', label: 'Panel Principal', icon: LayoutDashboard },
+  { id: 'documents', label: 'Documentos Oficiales', icon: FileText },
+  { id: 'schedules', label: 'Horarios y Carga', icon: Clock },
+  { id: 'bulletin', label: 'Cartelera y Trámites', icon: CalendarDays },
+  { id: 'assistant', label: 'Asistente IA', icon: Sparkles },
+  { id: 'control-study', label: 'Control de Estudio', icon: GraduationCap },
+];
+
+export default function App() {
+  const [session, setSession] = useState<SessionState | null>(() => readValidSession());
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [assistantArea, setAssistantArea] = useState<AssistantArea>(() =>
+    readStorage<AssistantArea>(STORAGE_KEYS.assistantArea, 'direccion'),
   );
-}
 
-function responseError(value: unknown): string | null {
-  if (typeof value !== 'object' || value === null || !('error' in value)) return null;
-  return typeof value.error === 'string' ? value.error : null;
-}
+  const [schedules, setSchedules] = useState<ScheduleEntry[]>(() =>
+    readStorage(STORAGE_KEYS.schedules, INITIAL_SCHEDULES),
+  );
+  const [milestones, setMilestones] = useState<CalendarMilestone[]>(() =>
+    readStorage(STORAGE_KEYS.milestones, INITIAL_CALENDAR_MILESTONES),
+  );
+  const [notices, setNotices] = useState<BulletinNotice[]>(() =>
+    readStorage(STORAGE_KEYS.notices, INITIAL_NOTICES),
+  );
+  const [docDraft, setDocDraft] = useState<OfficialDocumentDraft>(() =>
+    readStorage(STORAGE_KEYS.draft, DEFAULT_DRAFT),
+  );
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() =>
+    readStorage(
+      assistantArea === 'control_estudios'
+        ? STORAGE_KEYS.controlStudyChat
+        : STORAGE_KEYS.chat,
+      [],
+    ),
+  );
+  const [scheduleSpecialtyFilter, setScheduleSpecialtyFilter] = useState<
+    Specialty | 'Todas'
+  >('Todas');
 
-async function exchangeFirebaseIdToken(idToken: string): Promise<LoginResponse> {
-  const response = await fetch('/api/auth/firebase', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'same-origin',
-    cache: 'no-store',
-    body: JSON.stringify({ idToken }),
-  });
-  const data: unknown = await response.json();
-  if (!response.ok || !isAuthenticatedLoginResponse(data)) {
-    throw new Error(responseError(data) || 'Esta cuenta no tiene acceso autorizado a la suite.');
-  }
-  return data;
-}
-
-async function loginWithServerPassword(email: string, password: string): Promise<LoginResponse> {
-  const response = await fetch('/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'same-origin',
-    cache: 'no-store',
-    body: JSON.stringify({ email, password }),
-  });
-  const data: unknown = await response.json();
-  if (!response.ok || !isAuthenticatedLoginResponse(data)) {
-    throw new LoginApiError(
-      response.status,
-      responseError(data) || 'No se pudo iniciar sesión. Intente nuevamente.',
-    );
-  }
-  return data;
-}
-
-function firebaseLoginError(error: unknown): string {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error &&
-    typeof error.code === 'string'
-      ? error.code
-      : '';
-  if (
-    [
-      'auth/invalid-credential',
-      'auth/invalid-login-credentials',
-      'auth/user-not-found',
-      'auth/wrong-password',
-    ].includes(code)
-  ) {
-    return 'Correo o contraseña incorrectos.';
-  }
-  if (code === 'auth/invalid-email') return 'Ingrese un correo válido.';
-  if (code === 'auth/missing-password') return 'Ingrese su contraseña.';
-  if (code === 'auth/operation-not-allowed') {
-    return 'El acceso con correo y contraseña no está habilitado en Firebase.';
-  }
-  if (code === 'auth/network-request-failed') {
-    return 'No se pudo conectar con Firebase. Verifique la conexión e intente nuevamente.';
-  }
-  if (code === 'auth/too-many-requests') {
-    return 'Se bloquearon temporalmente los intentos. Espere e intente nuevamente.';
-  }
-  if (code === 'auth/user-disabled') {
-    return 'Esta cuenta está deshabilitada. Contacte a Dirección.';
-  }
-  if (error instanceof TypeError) {
-    return 'No se pudo conectar con el servidor. Verifique la conexión e intente nuevamente.';
-  }
-  return error instanceof Error
-    ? error.message
-    : 'No se pudo completar el inicio de sesión.';
-}
-
-function passwordResetError(error: unknown): string {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error &&
-    typeof error.code === 'string'
-      ? error.code
-      : '';
-  if (code === 'auth/invalid-email') return 'Ingrese un correo válido.';
-  if (code === 'auth/too-many-requests') {
-    return 'Se limitaron temporalmente las solicitudes. Espere e intente nuevamente.';
-  }
-  if (code === 'auth/network-request-failed') {
-    return 'No se pudo conectar con Firebase. Verifique la conexión e intente nuevamente.';
-  }
-  if (code === 'auth/operation-not-allowed') {
-    return 'La recuperación por correo no está habilitada en Firebase.';
-  }
-  return 'No se pudo enviar el enlace. Verifique la configuración de Firebase e intente nuevamente.';
-}
-
-export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps) {
-  const [email, setEmail] = useState(INSTITUTIONAL_EMAIL);
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState<string | null>(initialError ?? null);
-  const [resetMessage, setResetMessage] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
-  const [isResettingPassword, setIsResettingPassword] = useState(false);
-
-  const handlePasswordReset = async () => {
-    setError(null);
-    setResetMessage(null);
-    if (!email.trim()) {
-      setError('Ingrese su correo institucional para recibir el enlace de recuperación.');
-      return;
-    }
-    if (!firebaseAuth) {
-      setError('La recuperación de contraseña requiere que Firebase esté configurado.');
-      return;
-    }
-
-    setIsResettingPassword(true);
+  useEffect(() => {
     try {
-      await sendPasswordResetEmail(firebaseAuth, email.trim());
-      setResetMessage(
-        'Si el correo corresponde a una cuenta registrada, recibirás un enlace para crear una contraseña nueva. Revisa también la carpeta de correo no deseado.',
-      );
-    } catch (resetError: unknown) {
-      const code =
-        typeof resetError === 'object' && resetError !== null && 'code' in resetError &&
-        typeof resetError.code === 'string'
-          ? resetError.code
-          : '';
-      if (code === 'auth/user-not-found') {
-        setResetMessage(
-          'Si el correo corresponde a una cuenta registrada, recibirás un enlace para crear una contraseña nueva. Revisa también la carpeta de correo no deseado.',
-        );
+      if (session) {
+        window.localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(session));
       } else {
-        setError(passwordResetError(resetError));
+        window.localStorage.removeItem(STORAGE_KEYS.session);
       }
-    } finally {
-      setIsResettingPassword(false);
+    } catch {
+      // ignore storage quota issues
     }
-  };
+  }, [session]);
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setError(null);
-    setResetMessage(null);
-    setIsSubmitting(true);
-
-    let firebaseSessionEstablished = false;
-    try {
-      if (firebaseAuth) {
-        const credential = await signInWithEmailAndPassword(
-          firebaseAuth,
-          email.trim(),
-          password,
-        );
-        firebaseSessionEstablished = true;
-        if (!credential.user.emailVerified) {
-          await sendEmailVerification(credential.user);
-          await signOut(firebaseAuth);
-          firebaseSessionEstablished = false;
-          throw new Error(
-            'Se envió un enlace de verificación. Confirme su correo y vuelva a iniciar sesión.',
-          );
-        }
-        const data = await exchangeFirebaseIdToken(await credential.user.getIdToken());
-        setPassword('');
-        onAuthenticated(data.email, data.expiresAt, data.roles);
-        return;
-      }
-
-      const data = await loginWithServerPassword(email, password);
-      setPassword('');
-      onAuthenticated(data.email, data.expiresAt, data.roles);
-    } catch (loginError: unknown) {
-      if (firebaseSessionEstablished && firebaseAuth) {
-        try {
-          await signOut(firebaseAuth);
-        } catch {
-          setError(
-            'No se pudo completar el acceso ni cerrar la sesión local de Firebase. Cierre esta ventana antes de volver a intentarlo.',
-          );
-          return;
-        }
-      }
-
-      if (firebaseAuth && email.trim().toLowerCase() === INSTITUTIONAL_EMAIL) {
-        try {
-          const data = await loginWithServerPassword(email, password);
-          setPassword('');
-          onAuthenticated(data.email, data.expiresAt, data.roles);
-          return;
-        } catch (fallbackError: unknown) {
-          setError(
-            fallbackError instanceof LoginApiError &&
-              (fallbackError.status === 429 || fallbackError.status === 503)
-              ? fallbackError.message
-              : fallbackError instanceof TypeError
-                ? firebaseLoginError(fallbackError)
-                : firebaseLoginError(loginError),
-          );
-          return;
-        }
-      }
-
-      setError(
-        loginError instanceof LoginApiError
-          ? loginError.message
-          : firebaseAuth
-            ? firebaseLoginError(loginError)
-            : 'No se pudo conectar con el servidor. Verifique la conexión e intente nuevamente.',
-      );
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleGoogleLogin = async () => {
-    if (!firebaseAuth) {
-      setError('El acceso Google aún no está configurado. Use el acceso institucional disponible.');
+  useEffect(() => {
+    if (!session) return;
+    const remainingMs = session.expiresAt - Date.now();
+    if (remainingMs <= 0) {
+      setSession(null);
+      setLoginError('Su sesión expiró. Inicie sesión nuevamente.');
       return;
     }
+    const timer = window.setTimeout(() => {
+      setSession(null);
+      setLoginError('Su sesión expiró. Inicie sesión nuevamente.');
+    }, remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [session]);
 
-    setError(null);
-    setIsGoogleSubmitting(true);
-    let googleSessionEstablished = false;
+  useEffect(() => {
     try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-      const credential = await signInWithPopup(firebaseAuth, provider);
-      googleSessionEstablished = true;
-      const idToken = await credential.user.getIdToken();
-      const data = await exchangeFirebaseIdToken(idToken);
-
-      onAuthenticated(data.email, data.expiresAt, data.roles);
-    } catch (loginError: unknown) {
-      if (googleSessionEstablished) {
-        try {
-          await signOut(firebaseAuth);
-        } catch {
-          setError(
-            'No se pudo completar el acceso ni cerrar la sesión local de Google. Cierre esta ventana antes de volver a intentarlo.',
-          );
-          return;
-        }
-      }
-      setError(
-        loginError instanceof Error
-          ? firebaseLoginError(loginError)
-          : 'No se pudo completar el acceso con Google.',
-      );
-    } finally {
-      setIsGoogleSubmitting(false);
+      window.localStorage.setItem(STORAGE_KEYS.schedules, JSON.stringify(schedules));
+    } catch {
+      // ignore storage quota issues
     }
+  }, [schedules]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.milestones, JSON.stringify(milestones));
+    } catch {
+      // ignore storage quota issues
+    }
+  }, [milestones]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.notices, JSON.stringify(notices));
+    } catch {
+      // ignore storage quota issues
+    }
+  }, [notices]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.draft, JSON.stringify(docDraft));
+    } catch {
+      // ignore storage quota issues
+    }
+  }, [docDraft]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        assistantArea === 'control_estudios'
+          ? STORAGE_KEYS.controlStudyChat
+          : STORAGE_KEYS.chat,
+        JSON.stringify(chatMessages.slice(-40)),
+      );
+    } catch {
+      // ignore storage quota issues
+    }
+  }, [assistantArea, chatMessages]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.assistantArea, JSON.stringify(assistantArea));
+    } catch {
+      // ignore storage quota issues
+    }
+  }, [assistantArea]);
+
+  const { conflicts, conflictingEntryIds } = useMemo(
+    () => detectScheduleConflicts(schedules),
+    [schedules],
+  );
+
+  const workspaceContext = useMemo(() => {
+    const sectionsCount = new Set(schedules.map((s) => `${s.specialty}-${s.section}`)).size;
+    const teachersCount = new Set(schedules.map((s) => s.teacher.trim()).filter(Boolean)).size;
+    return [
+      `Período configurado: ${DEFAULT_QUARTER}`,
+      `Bloques horarios registrados: ${schedules.length} (${sectionsCount} secciones activas, ${teachersCount} docentes asignados).`,
+      `Cruces horarios detectados actualmente: ${conflicts.length}.`,
+      `Avisos activos en cartelera: ${notices.length}.`,
+    ].join('\n');
+  }, [schedules, conflicts.length, notices.length]);
+
+  const assistantWorkspaceContext = useMemo(() => {
+    if (assistantArea !== 'control_estudios') return workspaceContext;
+    const controlStudySchedule = SCHEDULE_DATA.map((block) =>
+      [
+        block.timeRange,
+        ...(['lunes', 'martes', 'miercoles', 'jueves', 'viernes'] as const).map(
+          (day) => `${day}: ${block.days[day] ?? 'Sin actividad'}${block.rooms[day] ? ` (Aula ${block.rooms[day]})` : ''}`,
+        ),
+      ].join(' | '),
+    );
+    return [
+      'Área de respuesta seleccionada: Control de Estudios.',
+      'Ingreso institucional registrado: 07:30 AM.',
+      'Horario: Informática, Segundo Trimestre.',
+      ...controlStudySchedule,
+      'Capturas de comprobantes en esta Suite: máximo 6 MB; registro solo local, sin envío automático al SAA ni por correo.',
+      'Avales/facturas: solo solicitudes y copias locales; la emisión oficial requiere validación institucional.',
+      'Mora: el plazo de 15 días se aplica solo si corresponde al caso confirmado; vencido el plazo, orientar a Atención al Cliente.',
+      'Asistencia y permisos: no hay requisitos específicos confirmados; usar [DATO PENDIENTE DE CONFIRMAR].',
+      workspaceContext,
+    ].join('\n');
+  }, [assistantArea, workspaceContext]);
+
+  const handleAuthenticated = (email: string, expiresAt: number, roles: WorkspaceRole[]) => {
+    const mappedArea = mapRolesToAssistantArea(roles);
+    setSession({ email, expiresAt, roles });
+    setLoginError(null);
+    setAssistantArea(mappedArea);
+    setChatMessages(
+      readStorage(
+        mappedArea === 'control_estudios'
+          ? STORAGE_KEYS.controlStudyChat
+          : STORAGE_KEYS.chat,
+        [],
+      ),
+    );
+    setActiveModule(mappedArea === 'control_estudios' ? 'control-study' : 'dashboard');
   };
+
+  const handleLogout = () => {
+    setSession(null);
+    setMobileMenuOpen(false);
+  };
+
+  const handleNavigate = (module: ModuleId) => {
+    if (module !== 'schedules') {
+      setScheduleSpecialtyFilter('Todas');
+    }
+    if (module === 'control-study' && assistantArea !== 'control_estudios') {
+      setAssistantArea('control_estudios');
+      setChatMessages(readStorage(STORAGE_KEYS.controlStudyChat, []));
+    }
+    setActiveModule(module);
+    setMobileMenuOpen(false);
+  };
+
+  const handleAssistantAreaChange = (nextArea: AssistantArea) => {
+    if (nextArea === assistantArea) return;
+    setAssistantArea(nextArea);
+    setChatMessages(
+      readStorage(
+        nextArea === 'control_estudios'
+          ? STORAGE_KEYS.controlStudyChat
+          : STORAGE_KEYS.chat,
+        [],
+      ),
+    );
+  };
+
+  const handleInspectSpecialtySchedule = (specialty: Specialty) => {
+    setScheduleSpecialtyFilter(specialty);
+    setActiveModule('schedules');
+    setMobileMenuOpen(false);
+  };
+
+  const handleAddSchedule = (entry: Omit<ScheduleEntry, 'id'>) => {
+    setSchedules((prev) => [...prev, { id: `sch-${Date.now()}`, ...entry }]);
+  };
+
+  const handleUpdateSchedule = (updated: ScheduleEntry) => {
+    setSchedules((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+  };
+
+  const handleDeleteSchedule = (id: string) => {
+    setSchedules((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleUpdateMilestone = (updated: CalendarMilestone) => {
+    setMilestones((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+  };
+
+  const handleAddNotice = (notice: Omit<BulletinNotice, 'id'>) => {
+    setNotices((prev) => [{ id: `not-${Date.now()}`, ...notice }, ...prev]);
+  };
+
+  const handleDeleteNotice = (id: string) => {
+    setNotices((prev) => prev.filter((n) => n.id !== id));
+  };
+
+  const handleCreateDocFromProcedure = (procedure: StudentProcedure) => {
+    const requirementsBullets = procedure.requirements.map((r) => `- ${r}`).join('\n');
+    const approvalsLine = procedure.approvals.join(', ');
+
+    setDocDraft({
+      docType: 'Circular',
+      correlative: 'CIRCULAR N° [EJEMPLO]',
+      cityAndDate: 'Puerto Ordaz, Estado Bolívar, [FECHA]',
+      senderOffice: 'Dirección / Coordinación Académica — Extensión Puerto Ordaz',
+      recipient: 'Personal Coordinador y Estudiantado del IUTIRLA Extensión Puerto Ordaz',
+      subject: `Lineamientos operativos para el trámite: ${procedure.title}`,
+      body: `Se informa a la comunidad estudiantil y coordinaciones de carrera los lineamientos vigentes para el trámite de ${procedure.title} (${procedure.category}):
+
+${procedure.description}
+
+RECAUDOS OBLIGATORIOS:
+${requirementsBullets}
+
+LAPSO OPERATIVO: ${procedure.timeframe}
+INSTANCIAS DE APROBACIÓN: ${approvalsLine}
+
+Los interesados deberán consignar su expediente completo ante las oficinas correspondientes dentro del período señalado, sujeto a verificación administrativa y académica.`,
+      signerName: '[NOMBRE DE LA AUTORIDAD]',
+      signerRole: 'Dirección / Coordinación Académica — Extensión Puerto Ordaz',
+      isConfidential: false,
+    });
+    setActiveModule('documents');
+  };
+
+  const handleSendAssistantDraft = (partial: Partial<OfficialDocumentDraft>) => {
+    setDocDraft((prev) => ({
+      ...prev,
+      ...partial,
+      cityAndDate: prev.cityAndDate || 'Puerto Ordaz, Estado Bolívar, [FECHA]',
+    }));
+    setActiveModule('documents');
+  };
+
+  const handleResetWorkspaceData = () => {
+    setSchedules(INITIAL_SCHEDULES);
+    setMilestones(INITIAL_CALENDAR_MILESTONES);
+    setNotices(INITIAL_NOTICES);
+    setDocDraft(DEFAULT_DRAFT);
+  };
+
+  if (!session) {
+    return <LoginScreen initialError={loginError} onAuthenticated={handleAuthenticated} />;
+  }
+
+  const currentNavLabel =
+    NAV_ITEMS.find((item) => item.id === activeModule)?.label ?? 'Panel Principal';
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-[#450a0a] via-[#8B0000] to-[#7f1d1d] px-4 py-10">
-      <section className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-900/5">
-        <div className="bg-[#8B0000] px-8 py-8 text-center text-white">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-white p-2">
-            <InstitutionalLogo className="h-12 w-12" />
-          </div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-white/75">
-            IUTIRLA · Extensión Puerto Ordaz
-          </p>
-          <h1 className="mt-2 text-2xl font-bold">Acceso institucional</h1>
-          <p className="mt-2 text-sm text-white/80">Suite de Gestión Académica y Administrativa</p>
-        </div>
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+      {/* Backdrop móvil */}
+      {mobileMenuOpen && (
+        <div
+          className="no-print fixed inset-0 z-30 bg-slate-900/40 lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
 
-        <form onSubmit={handleSubmit} className="space-y-5 px-6 py-7 sm:px-8">
-          <button
-            type="button"
-            onClick={() => void handleGoogleLogin()}
-            disabled={!firebaseAuth || isSubmitting || isGoogleSubmitting || isResettingPassword}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {isGoogleSubmitting ? (
-              <>
-                <LoaderCircle className="h-4 w-4 animate-spin" />
-                Verificando cuenta Google...
-              </>
-            ) : (
-              'Continuar con Google'
-            )}
-          </button>
-          {!firebaseAuth && (
-            <p className="-mt-3 text-center text-xs text-slate-500">
-              El inicio con Google se habilitará al configurar Firebase en Render.
-            </p>
-          )}
-          <div className="flex items-center gap-3 text-xs text-slate-400">
-            <span className="h-px flex-1 bg-slate-200" />
-            <span>o usa correo y contraseña</span>
-            <span className="h-px flex-1 bg-slate-200" />
-          </div>
-          <div>
-            <label htmlFor="login-email" className="mb-1.5 block text-sm font-medium text-slate-700">
-              Correo institucional
-            </label>
-            <div className="relative">
-              <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                id="login-email"
-                type="email"
-                autoComplete="username"
-                required
-                value={email}
-                onChange={(event) => {
-                  setEmail(event.target.value);
-                  setResetMessage(null);
-                }}
-                className="w-full rounded-lg border border-slate-300 py-2.5 pl-10 pr-3 text-sm text-slate-900 outline-none transition focus:border-[#8B0000] focus:ring-2 focus:ring-[#8B0000]/15"
-              />
+      {/* Barra Lateral Todo-en-Uno */}
+      <aside
+        className={`no-print fixed lg:sticky top-0 left-0 z-40 h-screen w-[264px] shrink-0 bg-white border-r border-slate-200 flex flex-col justify-between transition-transform duration-200 lg:translate-x-0 ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex flex-col min-h-0">
+          {/* Identidad en Sidebar */}
+          <div className="px-4 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-3 min-w-0">
+              <InstitutionalLogo className="w-10 h-10" />
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#8B0000] truncate">
+                  IUTIRLA · Puerto Ordaz
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {session.email}
+                </p>
+              </div>
             </div>
-          </div>
-
-          <div>
-            <label htmlFor="login-password" className="mb-1.5 block text-sm font-medium text-slate-700">
-              Contraseña
-            </label>
-            <div className="relative">
-              <LockKeyhole className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                id="login-password"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                className="w-full rounded-lg border border-slate-300 py-2.5 pl-10 pr-11 text-sm text-slate-900 outline-none transition focus:border-[#8B0000] focus:ring-2 focus:ring-[#8B0000]/15"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((visible) => !visible)}
-                aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                aria-pressed={showPassword}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#8B0000]/30 rounded"
-              >
-                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            </div>
-          </div>
-
-          <div className="-mt-3 text-right">
             <button
               type="button"
-              onClick={() => void handlePasswordReset()}
-              disabled={!firebaseAuth || isSubmitting || isGoogleSubmitting || isResettingPassword}
-              className="text-xs font-medium text-[#8B0000] underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={() => setMobileMenuOpen(false)}
+              className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900 rounded-md"
+              aria-label="Cerrar menú lateral"
             >
-              {isResettingPassword ? 'Enviando enlace...' : '¿Olvidaste tu contraseña?'}
+              <X className="w-4 h-4" />
             </button>
           </div>
 
-          {resetMessage && (
-            <p
-              role="status"
-              className="rounded-lg border border-green-200 bg-green-50 px-3 py-2.5 text-sm leading-relaxed text-green-800"
-            >
-              {resetMessage}
+          {/* Navegación Principal */}
+          <nav className="p-3 space-y-1 overflow-y-auto" aria-label="Módulos del sistema">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeModule === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNavigate(item.id)}
+                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                    isActive
+                      ? 'bg-[#8B0000] text-white'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive ? 'text-white' : 'text-slate-500'
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+
+                  {item.id === 'schedules' && conflicts.length > 0 && (
+                    <span
+                      className={`text-[11px] font-mono tabular-nums font-semibold ${
+                        isActive ? 'text-[#FAF4E1]' : 'text-[#DC2626]'
+                      }`}
+                    >
+                      {conflicts.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Pie Institucional del Menú */}
+        <div className="p-4 border-t border-slate-200 space-y-3 bg-slate-50/70">
+          <div className="space-y-0.5 text-[11px] text-slate-500 leading-relaxed">
+            <p className="font-semibold text-slate-700">
+              Suite de Gestión Académica
             </p>
-          )}
-
-          {error && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm leading-relaxed text-red-800"
+            <p>Diseñada originalmente por Leonardo Salazar</p>
+            <p>Control de Estudio: Reyes Farías y Jesús Muñoz</p>
+            <p>Ciudad Guayana, Estado Bolívar</p>
+          </div>
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={handleResetWorkspaceData}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-100 transition-colors"
             >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
+              <RotateCcw className="w-3 h-3" />
+              Restablecer datos base
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-[#8B0000] bg-white border border-red-200 rounded-md hover:bg-red-50 transition-colors"
+            >
+              <LogOut className="w-3 h-3" />
+              Cerrar sesión
+            </button>
+          </div>
+        </div>
+      </aside>
 
-          <button
-            type="submit"
-            disabled={isSubmitting || isGoogleSubmitting || isResettingPassword || !email.trim() || !password}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#8B0000] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#6E0000] disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {isSubmitting ? (
-              <>
-                <LoaderCircle className="h-4 w-4 animate-spin" />
-                Verificando acceso...
-              </>
-            ) : (
-              'Iniciar sesión'
-            )}
-          </button>
-          <p className="text-center text-xs text-slate-500">
-            La sesión se cerrará automáticamente después de 12 horas.
-          </p>
-        </form>
-      </section>
-    </main>
-  );
-}
+      {/* Área Principal */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Barra Superior de Contrato 3 Zonas */}
+        <header className="no-print sticky top-0 z-20 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-8">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-md"
+              aria-label="Abrir menú lateral"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
+              <span className="font-medium text-slate-500 hidden sm:inline whitespace-nowrap">
+                Suite IUTIRLA PZO
+              </span>
+              <span className="text-slate-300 hidden sm:inline" aria-hidden="true">
+                /
+              </span>
+              <h1 className="font-semibold text-slate-900 truncate">{currentNavLabel}</h1>
+            </div>
+          </div>
+
+          <div className="
