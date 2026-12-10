@@ -261,8 +261,8 @@ export function InstitutionalMailModule({
       setNotice({
         tone: 'success',
         text: attachment || compose.documentContent.trim()
-          ? 'La documentación se envió; se copió a Dirección y al correo institucional del área.'
-          : 'El correo se envió desde la cuenta institucional del área.',
+          ? 'Gmail aceptó el mensaje y el documento para envío; se solicitó copia a Dirección y al correo institucional del área.'
+          : 'Gmail aceptó el mensaje para envío desde la cuenta institucional del área.',
       });
     } catch (sendError: unknown) {
       setError(
@@ -439,6 +439,9 @@ export function InstitutionalMailModule({
           </div>
           <p className="mt-4 text-xs text-slate-500">
             Solo se enviará después de confirmar destinatario, mensaje y documento. Los adjuntos pueden ser PDF, DOCX, XLSX, JPG o PNG de hasta 6 MB.
+          </p>
+          <p className="mt-2 text-xs text-slate-500">
+            Para comprobar el envío, revise la carpeta <strong>Enviados</strong> de esta cuenta Gmail. El aviso de éxito confirma que Gmail aceptó la solicitud, no que el destinatario ya la recibió; si no aparece, pídale revisar Spam/No deseado.
           </p>
         </div>
       )}
