@@ -1014,6 +1014,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             </p>
             <p>Diseñada originalmente por Leonardo Salazar</p>
             <p>Control de Estudio: Reyes Farías y Jesús Muñoz</p>
+            <p>Secretaría: Yoendry Ollarves</p>
             <p>Ciudad Guayana, Estado Bolívar</p>
           </div>
           <div className="space-y-1.5">
