@@ -154,6 +154,15 @@ function defaultModuleForRole(role: PrimaryRole): ModuleId {
   return 'dashboard';
 }
 
+function isModuleAvailableForRole(role: PrimaryRole, module: ModuleId): boolean {
+  if (module === 'dashboard' || module === 'schedules') {
+    return role === 'direction' || role === 'coordination';
+  }
+  if (module === 'bulletin') return role !== 'control-studies';
+  if (module === 'control-study') return role === 'direction' || role === 'control-studies';
+  return true;
+}
+
 const DEFAULT_DRAFT: OfficialDocumentDraft = {
   ...DOCUMENT_TEMPLATES.Memorando,
   cityAndDate: 'Puerto Ordaz, Estado Bolívar, [FECHA]',
@@ -213,7 +222,6 @@ export default function App() {
   const effectiveRole: PrimaryRole = canSwitchAreas ? inspectedRole : accountRole;
 
   const navItems = useMemo(() => {
-    if (canSwitchAreas) return [...ALL_NAV_ITEMS, CONTROL_STUDY_RECORDS_NAV_ITEM];
     if (effectiveRole === 'control-studies') {
       return [...CONTROL_STUDY_NAV_ITEMS, CONTROL_STUDY_RECORDS_NAV_ITEM];
     }
@@ -222,7 +230,7 @@ export default function App() {
       return [...ALL_NAV_ITEMS, CONTROL_STUDY_RECORDS_NAV_ITEM];
     }
     return ALL_NAV_ITEMS;
-  }, [canSwitchAreas, effectiveRole]);
+  }, [effectiveRole]);
 
   const isSecretariatSharedRole =
     effectiveRole === 'direction' || effectiveRole === 'secretariat';
@@ -233,6 +241,12 @@ export default function App() {
     if (initialRole === 'secretariat') return 'documents';
     return 'dashboard';
   });
+
+  useEffect(() => {
+    if (!isModuleAvailableForRole(effectiveRole, activeModule)) {
+      setActiveModule(defaultModuleForRole(effectiveRole));
+    }
+  }, [effectiveRole, activeModule]);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [assistantArea, setAssistantArea] = useState<AssistantArea>(() =>
@@ -801,8 +815,8 @@ export default function App() {
         void handleSwitchAreaAsAdmin('control-studies', 'control-study');
         return;
       }
-      if (effectiveRole !== 'direction' && effectiveRole !== 'control-studies') return;
     }
+    if (!isModuleAvailableForRole(effectiveRole, module)) return;
     if (module !== 'schedules') {
       setScheduleSpecialtyFilter('Todas');
     }
