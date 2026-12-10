@@ -1,18 +1,12 @@
-export type WorkspaceRole =
-  | 'direction'
-  | 'coordination'
-  | 'control-studies'
-  | 'secretariat';
-
 export type ModuleId =
   | 'dashboard'
   | 'documents'
   | 'schedules'
   | 'bulletin'
-  | 'control-studies'
-  | 'secretariat'
-  | 'mail'
-  | 'assistant';
+  | 'assistant'
+  | 'control-study';
+
+export type AssistantArea = 'direccion' | 'control_estudios';
 
 export type Specialty =
   | 'Informática'
@@ -79,15 +73,6 @@ export interface OfficialDocumentDraft {
   signerName: string;
   signerRole: string;
   isConfidential: boolean;
-  recipientEmail?: string;
-}
-
-export interface MailComposeDraft {
-  to?: string;
-  subject?: string;
-  message?: string;
-  documentTitle?: string;
-  documentContent?: string;
 }
 
 export interface CalendarMilestone {
