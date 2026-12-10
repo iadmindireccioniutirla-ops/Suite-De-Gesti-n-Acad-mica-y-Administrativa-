@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays,
+  ChevronDown,
   Clock,
   FileText,
-  GraduationCap,
   LayoutDashboard,
   LogOut,
   Mail,
@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import { AssistantModule } from './components/AssistantModule';
 import { BulletinProceduresModule } from './components/BulletinProceduresModule';
-import { ControlStudyModule } from './components/ControlStudyModule';
 import { DashboardModule } from './components/DashboardModule';
 import { DocumentsModule } from './components/DocumentsModule';
 import { InstitutionalLogo } from './components/InstitutionalMedia';
@@ -28,7 +27,6 @@ import {
   INITIAL_SCHEDULES,
   STUDENT_PROCEDURES,
 } from './data/initialData';
-import { SCHEDULE_DATA } from './data/iutirlaData';
 import type {
   AssistantArea,
   BulletinNotice,
@@ -50,6 +48,9 @@ interface SessionState {
 }
 
 type PrimaryRole = 'direction' | 'control-studies' | 'secretariat';
+type InspectedArea = 'direction' | 'control-studies' | 'secretariat';
+
+const ADMIN_MASTER_EMAIL = 'iadmindireccioniutirla@gmail.com';
 
 const STORAGE_KEYS = {
   schedules: 'iutirla_pzo_schedules_v1',
@@ -89,9 +90,15 @@ function readValidSession(): SessionState | null {
   return saved;
 }
 
+function isMasterDirectionEmail(session: SessionState | null): boolean {
+  if (!session) return false;
+  return session.email.trim().toLowerCase() === ADMIN_MASTER_EMAIL;
+}
+
 function resolvePrimaryRole(session: SessionState | null): PrimaryRole {
   if (!session) return 'direction';
   const email = session.email.trim().toLowerCase();
+  if (email === ADMIN_MASTER_EMAIL) return 'direction';
   if (email.includes('secretaria') || session.roles.includes('secretariat')) {
     return 'secretariat';
   }
@@ -105,14 +112,14 @@ function resolvePrimaryRole(session: SessionState | null): PrimaryRole {
   return 'direction';
 }
 
-function roleBadgeLabel(role: PrimaryRole): string {
-  if (role === 'control-studies') return 'Control de Estudios';
-  if (role === 'secretariat') return 'Secretaría';
+function areaLabel(area: InspectedArea): string {
+  if (area === 'control-studies') return 'Control de Estudios';
+  if (area === 'secretariat') return 'Secretaría';
   return 'Dirección';
 }
 
-function mapRoleToAssistantArea(role: PrimaryRole): AssistantArea {
-  if (role === 'control-studies') return 'control_estudios';
+function mapAreaToAssistantArea(area: InspectedArea): AssistantArea {
+  if (area === 'control-studies') return 'control_estudios';
   return 'direccion';
 }
 
@@ -121,7 +128,7 @@ const DEFAULT_DRAFT: OfficialDocumentDraft = {
   cityAndDate: 'Puerto Ordaz, Estado Bolívar, [FECHA]',
 };
 
-const ALL_NAV_ITEMS: Array<{
+const DIRECTION_NAV_ITEMS: Array<{
   id: ModuleId;
   label: string;
   icon: typeof LayoutDashboard;
@@ -131,7 +138,6 @@ const ALL_NAV_ITEMS: Array<{
   { id: 'schedules', label: 'Horarios y Carga', icon: Clock },
   { id: 'bulletin', label: 'Cartelera y Trámites', icon: CalendarDays },
   { id: 'assistant', label: 'Asistente IA', icon: Sparkles },
-  { id: 'control-study', label: 'Control de Estudio', icon: GraduationCap },
 ];
 
 const CONTROL_STUDY_NAV_ITEMS: Array<{
@@ -140,7 +146,6 @@ const CONTROL_STUDY_NAV_ITEMS: Array<{
   icon: typeof LayoutDashboard;
 }> = [
   { id: 'documents', label: 'Correo Institucional', icon: Mail },
-  { id: 'control-study', label: 'Control de Estudios', icon: GraduationCap },
   { id: 'assistant', label: 'Asistente IA', icon: Sparkles },
 ];
 
@@ -154,28 +159,38 @@ const SECRETARIAT_NAV_ITEMS: Array<{
   { id: 'assistant', label: 'Asistente IA', icon: Sparkles },
 ];
 
+function getNavForArea(area: InspectedArea) {
+  if (area === 'control-studies') return CONTROL_STUDY_NAV_ITEMS;
+  if (area === 'secretariat') return SECRETARIAT_NAV_ITEMS;
+  return DIRECTION_NAV_ITEMS;
+}
+
+function getDefaultModuleForArea(area: InspectedArea): ModuleId {
+  if (area === 'control-studies') return 'assistant';
+  if (area === 'secretariat') return 'documents';
+  return 'dashboard';
+}
+
 export default function App() {
   const [session, setSession] = useState<SessionState | null>(() => readValidSession());
   const [loginError, setLoginError] = useState<string | null>(null);
 
   const primaryRole = useMemo(() => resolvePrimaryRole(session), [session]);
+  const canSwitchAreas = useMemo(() => isMasterDirectionEmail(session), [session]);
 
-  const navItems = useMemo(() => {
-    if (primaryRole === 'control-studies') return CONTROL_STUDY_NAV_ITEMS;
-    if (primaryRole === 'secretariat') return SECRETARIAT_NAV_ITEMS;
-    return ALL_NAV_ITEMS;
-  }, [primaryRole]);
+  const [inspectedArea, setInspectedArea] = useState<InspectedArea>(() =>
+    resolvePrimaryRole(readValidSession()),
+  );
 
-  const [activeModule, setActiveModule] = useState<ModuleId>(() => {
-    const initialRole = resolvePrimaryRole(readValidSession());
-    if (initialRole === 'control-studies') return 'control-study';
-    if (initialRole === 'secretariat') return 'documents';
-    return 'dashboard';
-  });
+  const navItems = useMemo(() => getNavForArea(inspectedArea), [inspectedArea]);
+
+  const [activeModule, setActiveModule] = useState<ModuleId>(() =>
+    getDefaultModuleForArea(resolvePrimaryRole(readValidSession())),
+  );
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [assistantArea, setAssistantArea] = useState<AssistantArea>(() =>
-    mapRoleToAssistantArea(resolvePrimaryRole(readValidSession())),
+    mapAreaToAssistantArea(resolvePrimaryRole(readValidSession())),
   );
 
   const [schedules, setSchedules] = useState<ScheduleEntry[]>(() =>
@@ -191,24 +206,14 @@ export default function App() {
     readStorage(STORAGE_KEYS.draft, DEFAULT_DRAFT),
   );
 
-  const getChatKeyForCurrentUser = (area: AssistantArea, role: PrimaryRole): string => {
-    if (role === 'control-studies' || area === 'control_estudios') {
-      return STORAGE_KEYS.controlStudyChat;
-    }
-    if (role === 'secretariat') {
-      return STORAGE_KEYS.secretariatChat;
-    }
+  const getChatKeyForArea = (area: InspectedArea): string => {
+    if (area === 'control-studies') return STORAGE_KEYS.controlStudyChat;
+    if (area === 'secretariat') return STORAGE_KEYS.secretariatChat;
     return STORAGE_KEYS.chat;
   };
 
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() =>
-    readStorage(
-      getChatKeyForCurrentUser(
-        mapRoleToAssistantArea(resolvePrimaryRole(readValidSession())),
-        resolvePrimaryRole(readValidSession()),
-      ),
-      [],
-    ),
+    readStorage(getChatKeyForArea(resolvePrimaryRole(readValidSession())), []),
   );
 
   const [scheduleSpecialtyFilter, setScheduleSpecialtyFilter] = useState<
@@ -276,12 +281,12 @@ export default function App() {
 
   useEffect(() => {
     try {
-      const storageKey = getChatKeyForCurrentUser(assistantArea, primaryRole);
+      const storageKey = getChatKeyForArea(inspectedArea);
       window.localStorage.setItem(storageKey, JSON.stringify(chatMessages.slice(-40)));
     } catch {
       // ignore storage quota issues
     }
-  }, [assistantArea, primaryRole, chatMessages]);
+  }, [inspectedArea, chatMessages]);
 
   useEffect(() => {
     try {
@@ -308,47 +313,39 @@ export default function App() {
   }, [schedules, conflicts.length, notices.length]);
 
   const assistantWorkspaceContext = useMemo(() => {
-    if (assistantArea !== 'control_estudios') return workspaceContext;
-    const controlStudySchedule = SCHEDULE_DATA.map((block) =>
-      [
-        block.timeRange,
-        ...(['lunes', 'martes', 'miercoles', 'jueves', 'viernes'] as const).map(
-          (day) =>
-            `${day}: ${block.days[day] ?? 'Sin actividad'}${block.rooms[day] ? ` (Aula ${block.rooms[day]})` : ''}`,
-        ),
-      ].join(' | '),
-    );
-    return [
-      'Área de respuesta seleccionada: Control de Estudios.',
-      'Actúa como un asistente inteligente conversacional (estilo Gemini) especializado en Control de Estudios del IUTIRLA Extensión Puerto Ordaz.',
-      'Ingreso institucional registrado: 07:30 AM.',
-      'Horario: Informática, Segundo Trimestre.',
-      ...controlStudySchedule,
-      'Capturas de comprobantes en esta Suite: máximo 6 MB; registro solo local, sin envío automático al SAA ni por correo.',
-      'Avales/facturas: solo solicitudes y copias locales; la emisión oficial requiere validación institucional.',
-      'Mora: el plazo de 15 días se aplica solo si corresponde al caso confirmado; vencido el plazo, orientar a Atención al Cliente.',
-      'Asistencia y permisos: no hay requisitos específicos confirmados; usar [DATO PENDIENTE DE CONFIRMAR].',
-      workspaceContext,
-    ].join('\n');
-  }, [assistantArea, workspaceContext]);
+    if (inspectedArea === 'control-studies' || assistantArea === 'control_estudios') {
+      return [
+        'Área activa: Control de Estudios (IUTIRLA Extensión Puerto Ordaz).',
+        'Responde de forma conversacional, directa y contextualizada como asistente inteligente (estilo Gemini) sin usar respuestas rígidas ni pregrabadas.',
+        workspaceContext,
+      ].join('\n');
+    }
+    if (inspectedArea === 'secretariat') {
+      return [
+        'Área activa: Secretaría (IUTIRLA Extensión Puerto Ordaz).',
+        workspaceContext,
+      ].join('\n');
+    }
+    return workspaceContext;
+  }, [inspectedArea, assistantArea, workspaceContext]);
+
+  const applyAreaSelection = (nextArea: InspectedArea, targetModule?: ModuleId) => {
+    setInspectedArea(nextArea);
+    const nextAssistantArea = mapAreaToAssistantArea(nextArea);
+    setAssistantArea(nextAssistantArea);
+    setChatMessages(readStorage(getChatKeyForArea(nextArea), []));
+    setScheduleSpecialtyFilter('Todas');
+    setActiveModule(targetModule ?? getDefaultModuleForArea(nextArea));
+    setMobileMenuOpen(false);
+  };
 
   const handleAuthenticated = (email: string, expiresAt: number, roles: WorkspaceRole[]) => {
     const nextSession: SessionState = { email, expiresAt, roles };
     const nextRole = resolvePrimaryRole(nextSession);
-    const nextArea = mapRoleToAssistantArea(nextRole);
 
     setSession(nextSession);
     setLoginError(null);
-    setAssistantArea(nextArea);
-    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, nextRole), []));
-
-    if (nextRole === 'control-studies') {
-      setActiveModule('control-study');
-    } else if (nextRole === 'secretariat') {
-      setActiveModule('documents');
-    } else {
-      setActiveModule('dashboard');
-    }
+    applyAreaSelection(nextRole, getDefaultModuleForArea(nextRole));
   };
 
   const handleLogout = () => {
@@ -356,22 +353,30 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
+  const handleSwitchInspectedArea = (nextArea: InspectedArea) => {
+    if (!canSwitchAreas) return;
+    applyAreaSelection(nextArea, getDefaultModuleForArea(nextArea));
+  };
+
   const handleNavigate = (module: ModuleId) => {
     if (module !== 'schedules') {
       setScheduleSpecialtyFilter('Todas');
     }
-    if (module === 'control-study' && assistantArea !== 'control_estudios') {
-      setAssistantArea('control_estudios');
-      setChatMessages(readStorage(STORAGE_KEYS.controlStudyChat, []));
+    if (module === 'assistant') {
+      setAssistantArea(mapAreaToAssistantArea(inspectedArea));
     }
     setActiveModule(module);
     setMobileMenuOpen(false);
   };
 
   const handleAssistantAreaChange = (nextArea: AssistantArea) => {
-    if (nextArea === assistantArea) return;
     setAssistantArea(nextArea);
-    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, primaryRole), []));
+    if (canSwitchAreas) {
+      const targetInspected: InspectedArea =
+        nextArea === 'control_estudios' ? 'control-studies' : 'direction';
+      setInspectedArea(targetInspected);
+      setChatMessages(readStorage(getChatKeyForArea(targetInspected), []));
+    }
   };
 
   const handleInspectSpecialtySchedule = (specialty: Specialty) => {
@@ -455,7 +460,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
 
   const currentNavLabel =
     navItems.find((item) => item.id === activeModule)?.label ??
-    ALL_NAV_ITEMS.find((item) => item.id === activeModule)?.label ??
+    DIRECTION_NAV_ITEMS.find((item) => item.id === activeModule)?.label ??
     'Panel Principal';
 
   return (
@@ -484,7 +489,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
                   IUTIRLA · Puerto Ordaz
                 </p>
                 <p className="text-[11px] font-medium text-slate-700 truncate">
-                  {roleBadgeLabel(primaryRole)}
+                  {areaLabel(inspectedArea)}
                 </p>
                 <p className="text-[10px] text-slate-500 truncate">
                   {session.email}
@@ -501,7 +506,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             </button>
           </div>
 
-          {/* Navegación filtrada por rol/correo */}
+          {/* Navegación filtrada por área */}
           <nav className="p-3 space-y-1 overflow-y-auto" aria-label="Módulos del sistema">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -575,7 +580,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
       {/* Área Principal */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Barra Superior de Contrato 3 Zonas */}
-        <header className="no-print sticky top-0 z-20 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-8">
+        <header className="no-print sticky top-0 z-20 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-6">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -596,10 +601,31 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             </div>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
+            {canSwitchAreas ? (
+              <div className="relative inline-flex items-center">
+                <select
+                  aria-label="Cambiar área de revisión"
+                  value={inspectedArea}
+                  onChange={(e) => handleSwitchInspectedArea(e.target.value as InspectedArea)}
+                  className="appearance-none bg-slate-50 border border-slate-300 text-slate-700 text-xs font-mono pl-2.5 pr-7 py-1 rounded-md hover:border-slate-400 focus:outline-none focus:border-[#8B0000] cursor-pointer"
+                >
+                  <option value="direction">DIRECCIÓN</option>
+                  <option value="control-studies">CONTROL DE ESTUDIO</option>
+                  <option value="secretariat">SECRETARÍA</option>
+                </select>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-500 pointer-events-none absolute right-2" />
+              </div>
+            ) : (
+              <span className="hidden md:inline text-xs font-mono text-slate-500 whitespace-nowrap uppercase">
+                {areaLabel(inspectedArea)}
+              </span>
+            )}
+
             <span className="hidden md:inline text-xs font-mono text-slate-500 whitespace-nowrap">
-              {roleBadgeLabel(primaryRole)} · {DEFAULT_QUARTER}
+              · {DEFAULT_QUARTER}
             </span>
+
             {activeModule !== 'assistant' && (
               <button
                 type="button"
@@ -615,7 +641,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
 
         {/* Contenido Activo */}
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8 max-w-[1320px] w-full mx-auto print:p-0 print:m-0 print:max-w-none">
-          {activeModule === 'dashboard' && primaryRole === 'direction' && (
+          {activeModule === 'dashboard' && inspectedArea === 'direction' && (
             <DashboardModule
               schedules={schedules}
               conflicts={conflicts}
@@ -632,7 +658,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             <DocumentsModule draft={docDraft} onChangeDraft={setDocDraft} />
           )}
 
-          {activeModule === 'schedules' && primaryRole === 'direction' && (
+          {activeModule === 'schedules' && inspectedArea === 'direction' && (
             <SchedulesModule
               key={scheduleSpecialtyFilter}
               entries={schedules}
@@ -645,7 +671,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             />
           )}
 
-          {activeModule === 'bulletin' && primaryRole !== 'control-studies' && (
+          {activeModule === 'bulletin' && inspectedArea !== 'control-studies' && (
             <BulletinProceduresModule
               milestones={milestones}
               notices={notices}
@@ -666,8 +692,6 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
               onSendDraftToDocuments={handleSendAssistantDraft}
             />
           )}
-
-          {activeModule === 'control-study' && <ControlStudyModule />}
         </main>
       </div>
     </div>
