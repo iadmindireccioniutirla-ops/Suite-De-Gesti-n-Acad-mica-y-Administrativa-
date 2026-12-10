@@ -17,6 +17,8 @@ interface AssistantModuleProps {
   messages: ChatMessage[];
   workspaceContext: string;
   assistantArea: AssistantArea;
+  canChangeAssistantArea: boolean;
+  areaPreferenceSaving: boolean;
   onChangeAssistantArea: (area: AssistantArea) => void;
   onUpdateMessages: (next: ChatMessage[]) => void;
   onSendDraftToDocuments: (draft: Partial<OfficialDocumentDraft>) => void;
@@ -88,6 +90,68 @@ const CONTROL_STUDY_PROMPTS = [
     subtitle: 'Borradores formales con marcadores para datos faltantes',
     prompt:
       'Redacta un borrador de correo institucional formal para Control de Estudios. Usa marcadores como [FECHA], [NOMBRE], [ASUNTO] y [DATO PENDIENTE DE CONFIRMAR] donde falten datos. No afirmes que fue enviado.',
+  },
+];
+
+const COORDINATION_PROMPTS = [
+  {
+    index: '1',
+    title: 'Seguimiento académico',
+    subtitle: 'Estructura de seguimiento sin inventar indicadores',
+    prompt:
+      'Prepara una matriz de seguimiento académico para Coordinación. Usa solo datos confirmados y deja [DATO PENDIENTE DE CONFIRMAR] donde falten responsables, fechas o indicadores.',
+  },
+  {
+    index: '2',
+    title: 'Planificación de carga',
+    subtitle: 'Organización de horarios y docentes',
+    prompt:
+      'Ayúdame a organizar una propuesta de carga docente usando únicamente los horarios, asignaturas y docentes que te proporcione. Señala cualquier cruce o dato faltante.',
+  },
+  {
+    index: '3',
+    title: 'Comunicación a docentes',
+    subtitle: 'Borrador formal para revisión',
+    prompt:
+      'Redacta un borrador formal dirigido al personal docente sobre [ASUNTO]. No inventes fechas ni acuerdos y marca la información faltante para confirmar.',
+  },
+  {
+    index: '4',
+    title: 'Informe de coordinación',
+    subtitle: 'Resumen académico con campos pendientes',
+    prompt:
+      'Estructura un informe breve de Coordinación Académica con secciones para actividades, avances, incidencias y próximos pasos. No inventes resultados; identifica los datos que debo suministrar.',
+  },
+];
+
+const SECRETARIAT_PROMPTS = [
+  {
+    index: '1',
+    title: 'Preparar un documento',
+    subtitle: 'Oficio, constancia o comunicación',
+    prompt:
+      'Prepara un borrador formal de [TIPO DE DOCUMENTO] para [DESTINATARIO] sobre [ASUNTO]. Usa marcadores para los datos faltantes y no afirmes que fue enviado o registrado.',
+  },
+  {
+    index: '2',
+    title: 'Orientar sobre un trámite',
+    subtitle: 'Separar requisitos confirmados de pendientes',
+    prompt:
+      'Ayúdame a responder una consulta sobre [TRÁMITE]. Distingue la información que te proporcione de los requisitos pendientes de confirmar; no inventes plazos ni aranceles.',
+  },
+  {
+    index: '3',
+    title: 'Ordenar correspondencia',
+    subtitle: 'Registro de entrada y seguimiento',
+    prompt:
+      'Propón una tabla para organizar correspondencia con campos de fecha, remitente, asunto, dependencia responsable y estado. No supongas que la Suite ya guarda esos registros.',
+  },
+  {
+    index: '4',
+    title: 'Aviso para cartelera',
+    subtitle: 'Texto claro para revisión institucional',
+    prompt:
+      'Redacta un borrador de aviso para la cartelera institucional sobre [ASUNTO]. Usa marcadores para fechas, requisitos y contacto que no hayan sido confirmados.',
   },
 ];
 
@@ -333,6 +397,8 @@ export function AssistantModule({
   messages,
   workspaceContext,
   assistantArea,
+  canChangeAssistantArea,
+  areaPreferenceSaving,
   onChangeAssistantArea,
   onUpdateMessages,
   onSendDraftToDocuments,
@@ -404,7 +470,6 @@ export function AssistantModule({
             message: trimmed,
             history: historyPayload,
             workspaceContext,
-            assistantArea,
           }),
         });
 
@@ -482,10 +547,22 @@ export function AssistantModule({
   };
 
   const isControlStudy = assistantArea === 'control_estudios';
-  const quickPrompts = isControlStudy ? CONTROL_STUDY_PROMPTS : DIRECTION_PROMPTS;
-  const assistantTitle = isControlStudy
-    ? 'Asistente IA de Control de Estudios (Gemini)'
-    : 'Asistente IA de Dirección (Gemini)';
+  const areaLabels: Record<AssistantArea, string> = {
+    direccion: 'Dirección',
+    coordinacion: 'Coordinación',
+    control_estudios: 'Control de Estudios',
+    secretaria: 'Secretaría',
+  };
+  const quickPrompts =
+    assistantArea === 'control_estudios'
+      ? CONTROL_STUDY_PROMPTS
+      : assistantArea === 'coordinacion'
+        ? COORDINATION_PROMPTS
+        : assistantArea === 'secretaria'
+          ? SECRETARIAT_PROMPTS
+          : DIRECTION_PROMPTS;
+  const areaLabel = areaLabels[assistantArea];
+  const assistantTitle = `Asistente IA de ${areaLabel} (Gemini)`;
 
   return (
     <div className="space-y-5">
@@ -493,33 +570,44 @@ export function AssistantModule({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div className="space-y-1">
           <p className="text-xs font-medium text-[#8B0000]">
-            {isControlStudy
-              ? 'Control de Estudios · Cero Alucinaciones'
-              : 'Protocolo ia-admin-direccion-iutirla · Cero Alucinaciones'}
+            {areaLabel} · Cero alucinaciones
           </p>
           <h2 className="text-2xl font-bold tracking-tight text-slate-900">
             {assistantTitle}
           </h2>
           <p className="text-sm text-slate-600 max-w-2xl">
-            {isControlStudy
-              ? 'Horarios, pagos/SAA, avales, mora, asistencia y redacción institucional con reglas explícitas y datos confirmados.'
-              : 'Redacción institucional asistida, planificación de carga y orientación normativa con apego estricto a datos provistos. Envíe cualquier borrador directo al Generador de Documentos.'}
+            {assistantArea === 'control_estudios'
+              ? 'Orientación sobre horarios, pagos/SAA, avales, mora, asistencia y redacción con datos confirmados.'
+              : assistantArea === 'coordinacion'
+                ? 'Planificación y seguimiento académico, coordinación docente y preparación de comunicaciones.'
+                : assistantArea === 'secretaria'
+                  ? 'Preparación de documentos, atención administrativa y orientación sobre trámites confirmados.'
+                  : 'Redacción institucional, planificación y supervisión con apego estricto a los datos provistos.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
-          <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
-            Área de respuesta
-            <select
-              value={assistantArea}
-              onChange={(event) => onChangeAssistantArea(event.target.value as AssistantArea)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#8B0000] focus:outline-none"
-              aria-label="Seleccionar área de respuesta del asistente"
-            >
-              <option value="direccion">Dirección / Administración</option>
-              <option value="control_estudios">Control de Estudios</option>
-            </select>
-          </label>
+          {canChangeAssistantArea ? (
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+              Área de respuesta
+              <select
+                value={assistantArea}
+                onChange={(event) => onChangeAssistantArea(event.target.value as AssistantArea)}
+                disabled={areaPreferenceSaving}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#8B0000] focus:outline-none"
+                aria-label="Seleccionar área de respuesta del asistente"
+              >
+                <option value="direccion">Dirección</option>
+                <option value="coordinacion">Coordinación</option>
+                <option value="control_estudios">Control de Estudios</option>
+                <option value="secretaria">Secretaría</option>
+              </select>
+            </label>
+          ) : (
+            <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700">
+              Área de respuesta: {areaLabel}
+            </span>
+          )}
           {messages.length > 0 && (
             <button
               type="button"
@@ -533,7 +621,7 @@ export function AssistantModule({
         </div>
       </div>
       <p className="-mt-3 text-[11px] text-slate-500">
-        El área selecciona el contexto de respuesta; no sustituye la autenticación ni concede permisos de acceso.
+        El área determina las instrucciones del asistente. La selección de la cuenta administradora se sincroniza entre dispositivos.
       </p>
 
       {/* Menú operativo según el área seleccionada */}
@@ -566,19 +654,17 @@ export function AssistantModule({
                 <Sparkles className="w-5 h-5" />
               </div>
               <h3 className="text-base font-semibold text-slate-900">
-                {isControlStudy
-                  ? 'Asistente de Control de Estudios — Extensión Puerto Ordaz'
-                  : 'Asistente Directivo — Extensión Puerto Ordaz'}
+                Asistente de {areaLabel} — Extensión Puerto Ordaz
               </h3>
               <p className="text-xs text-slate-600 leading-relaxed">
                 {isControlStudy
                   ? 'Seleccione una opción para consultar horario, pagos/SAA, mora, asistencia o redacción institucional. Los datos no confirmados se marcarán claramente.'
-                  : 'Seleccione una de las cuatro opciones operativas superiores o escriba su requerimiento (memorando, circular, cronograma, trámite de egreso o acta confidencial). Todo dato oficial no provisto se indicará con '}
-                {!isControlStudy && (
+                  : `Seleccione una opción o escriba su requerimiento. El asistente de ${areaLabel} marcará los datos institucionales no confirmados. `}
+                {!isControlStudy && assistantArea === 'direccion' && (
                   <>
-                <span className="font-mono bg-amber-50 text-amber-900 px-1 rounded">
-                  [EJEMPLO]
-                </span>
+                    <span className="font-mono bg-amber-50 text-amber-900 px-1 rounded">
+                      [EJEMPLO]
+                    </span>
                     .
                   </>
                 )}
@@ -612,10 +698,10 @@ export function AssistantModule({
                       }`}
                     >
                       {msg.role === 'user'
-                        ? 'Dirección / Coordinación'
+                        ? areaLabel
                         : msg.error
                           ? 'Aviso del servicio'
-                          : 'Asistente IA de Dirección'}
+                          : `Asistente IA de ${areaLabel}`}
                     </span>
                     <span
                       className={`font-mono tabular-nums ${
@@ -709,7 +795,7 @@ export function AssistantModule({
                 void sendMessage(input);
               }
             }}
-            placeholder="Escriba su instrucción directiva (Enter para enviar, Shift+Enter para salto de línea)..."
+            placeholder={`Escriba su instrucción para ${areaLabel} (Enter para enviar, Shift+Enter para salto de línea)...`}
             className="flex-1 px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-[#8B0000]/20 focus:border-[#8B0000]"
           />
           <button

@@ -61,10 +61,10 @@ automático desde `main`. Para publicarlo:
 La configuración usa el plan gratuito, pensado para pruebas y demostraciones,
 no para operación institucional: Render suspende el servicio tras 15 minutos sin
 tráfico y el siguiente acceso puede tardar alrededor de un minuto. Además, el
-sistema de archivos del servicio no es persistente. Los módulos existentes de
-Dirección y Coordinación conservan sus datos en el navegador; los registros de
-Control de Estudios se guardan en Firebase cuando se configura como se indica
-más abajo.
+sistema de archivos del servicio no es persistente. Los datos operativos de
+Dirección, Coordinación y Secretaría se conservan en el navegador; no se
+sincronizan entre dispositivos. La selección de área de la cuenta administradora
+sí se comparte mediante Firestore.
 Durante ese inicio puede aparecer una pantalla temporal de Render en lugar de
 la suite; espera a que termine y vuelve a enviar la consulta si el chat no pudo
 conectarse.
@@ -95,8 +95,10 @@ generar la respuesta.
 ## Datos y privacidad
 
 Los horarios, avisos, hitos del calendario y el borrador de documento se guardan
-en el almacenamiento local del navegador. No se sincronizan entre dispositivos.
-El historial del asistente solo permanece en memoria durante la sesión.
+en el almacenamiento local del navegador y no se sincronizan entre dispositivos.
+El historial del asistente también se guarda localmente. La selección del área
+activa de la cuenta administradora se guarda en Firestore y se sincroniza entre
+dispositivos que usan esa misma cuenta; cambiarla afecta a todos esos dispositivos.
 
 Los datos de ejemplo y las orientaciones incluidas son material de referencia;
 verifica fechas, requisitos y normativa con las autoridades institucionales
@@ -119,7 +121,8 @@ Render, configura estas variables:
 
 - `ADMIN_EMAIL`: `iadmindireccioniutirla@gmail.com`
 - `AUTH_SESSION_SECRET`: valor aleatorio de al menos 32 caracteres, como secreto
-- `DIRECTION_COORDINATION_EMAILS`: correos autorizados para Dirección y Coordinación
+- `DIRECTION_COORDINATION_EMAILS`: correos autorizados para Dirección
+- `COORDINATION_EMAILS`: cuentas que deben abrir directamente el área de Coordinación
 - `CONTROL_STUDIES_EMAILS`: `iacontroldeestudioiutirlag@gmail.com`
 - `SECRETARIAT_EMAILS`: `iasecretariaiutirlag@gmail.com`
 - `FIREBASE_SERVICE_ACCOUNT_JSON`: JSON completo de una cuenta de servicio, como secreto
@@ -142,10 +145,12 @@ reglas de Firestore. Omite `FIREBASE_DATABASE_ID` para usar la base `(default)`.
 Activa **Correo electrónico/contraseña** en Firebase Authentication para que
 cada área use sus credenciales asignadas. Crea las cuentas en Firebase
 Authentication y autoriza sus correos en Render: `ADMIN_EMAIL` conserva acceso a
-las cuatro áreas; Dirección y Coordinación comparten esa cuenta por defecto;
-`CONTROL_STUDIES_EMAILS` autoriza Control de Estudios y `SECRETARIAT_EMAILS`
-autoriza Secretaría. `DIRECTION_COORDINATION_EMAILS` permite agregar otras
-cuentas con acceso únicamente a Dirección y Coordinación. Los usuarios deben
+las cuatro áreas; Dirección y Coordinación comparten esa cuenta por defecto y
+seleccionan el área manualmente; `COORDINATION_EMAILS` permite que una cuenta
+separada abra directamente Coordinación; `CONTROL_STUDIES_EMAILS` autoriza
+Control de Estudios y `SECRETARIAT_EMAILS` autoriza Secretaría.
+`DIRECTION_COORDINATION_EMAILS` autoriza cuentas adicionales para Dirección.
+Los usuarios deben
 confirmar su correo: el primer intento de inicio de sesión envía el enlace de
 verificación si Firebase aún no lo marca como verificado. Google Sign-In queda
 disponible como alternativa cuando se activa ese proveedor. Si Firebase no
@@ -156,29 +161,22 @@ restablecimiento de Firebase al correo indicado; la persona crea allí su
 contraseña nueva. La sesión de la suite vence a las 12 horas y los permisos se
 contrastan con las listas configuradas en cada operación.
 
-Los registros de asistencia, permisos y pagos de Control de Estudios usan
-Firestore. Para evitar costos, la carga y el almacenamiento de comprobantes de
-pago están temporalmente desactivados; los pagos se guardan en revisión sin
-adjuntar imágenes. Los archivos `firestore.rules` y `storage.rules` deniegan el
-acceso directo desde clientes; el servidor usa el SDK Admin, que opera con la
-cuenta de servicio. Publica las reglas de Firestore desde Firebase Console antes
-de usar datos reales y confirma que el proyecto no es compartido con otra
-aplicación que requiera acceso directo. Los demás módulos aún usan
-almacenamiento local del navegador y no son datos compartidos entre cuentas.
-
-Al guardar un nuevo registro de asistencia, permiso o pago, la suite envía un
-aviso por Gmail a Dirección y a Control de Estudios. El aviso solo indica el tipo
-de registro; no incluye nombres, cédulas, montos ni otros datos personales. Para
-que funcione, configura Gmail OAuth y conecta la cuenta institucional de Control
-de Estudios. El registro queda guardado aunque Gmail no esté disponible; la
-suite informa explícitamente cuando no se pudo enviar el aviso.
+El módulo dedicado para registrar asistencia, permisos y pagos de Control de
+Estudios todavía no está habilitado: existe una pantalla de prueba, pero no está
+conectada al menú activo y sus rutas de servidor no están implementadas. No
+registres datos reales allí ni asumas que se guardan en Firestore. La suite
+activa ofrece a Control de Estudios el asistente, documentos y correo. Las
+reglas `firestore.rules` deniegan el acceso directo desde clientes; el servidor
+usa el SDK Admin para las funciones que ya están implementadas.
 
 ## Correo institucional
 
-El módulo **Correo Institucional** permite consultar hasta 25 mensajes recientes
-de la bandeja del área activa, leerlos y responder dentro del mismo hilo, además
-de redactar correos nuevos. Los documentos oficiales se pueden enviar como PDF
-generado desde el módulo de documentos; desde cualquier área también se pueden
+El módulo **Correo Institucional** permite redactar y enviar correos nuevos. No
+consulta la bandeja, no lee mensajes ni responde dentro de hilos. Los documentos
+oficiales se pueden preparar en **Documentos Oficiales** y pasar directamente al
+compositor con **Enviar por correo**. Se puede escribir cualquier destinatario
+con una dirección válida, incluso de otra universidad; el correo sale desde la
+cuenta institucional conectada al área activa. También se pueden
 adjuntar archivos PDF, DOCX, XLSX, JPG o PNG de hasta 6 MB o redactar contenido
 para generar un PDF. Los borradores del Asistente IA pueden enviarse desde cada
 área por este mismo módulo. El usuario confirma destinatario, mensaje y archivo

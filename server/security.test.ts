@@ -6,6 +6,10 @@ import {
   parseMailWorkspace,
 } from './institutionalMail';
 import { signPayload, verifySignedPayload } from './security';
+import {
+  parseAssistantArea,
+  resolveAssistantAreaForRoles,
+} from './assistantArea';
 
 describe('signed application state', () => {
   it('accepts a payload with its original signature', () => {
@@ -40,6 +44,23 @@ describe('mail workspace authorization', () => {
       isAuthorizedForMailWorkspace('staff@example.org', 'secretariat', ['control-studies']),
       false,
     );
+  });
+});
+
+describe('assistant workspace resolution', () => {
+  it('accepts only supported assistant areas', () => {
+    assert.equal(parseAssistantArea('direccion'), 'direccion');
+    assert.equal(parseAssistantArea('coordinacion'), 'coordinacion');
+    assert.equal(parseAssistantArea('secretaria'), 'secretaria');
+    assert.equal(parseAssistantArea('control_estudios'), 'control_estudios');
+    assert.equal(parseAssistantArea('admin'), null);
+  });
+
+  it('derives the assistant area from the authenticated role', () => {
+    assert.equal(resolveAssistantAreaForRoles(['control-studies']), 'control_estudios');
+    assert.equal(resolveAssistantAreaForRoles(['secretariat']), 'secretaria');
+    assert.equal(resolveAssistantAreaForRoles(['coordination']), 'coordinacion');
+    assert.equal(resolveAssistantAreaForRoles(['direction']), 'direccion');
   });
 });
 

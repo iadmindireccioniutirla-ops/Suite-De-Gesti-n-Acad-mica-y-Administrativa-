@@ -3,17 +3,23 @@ import {
   Check,
   Copy,
   FileCheck2,
+  Mail,
   Printer,
   RotateCcw,
   ShieldAlert,
 } from 'lucide-react';
 import { DOCUMENT_TEMPLATES } from '../data/initialData';
-import type { DocumentType, OfficialDocumentDraft } from '../types/academic';
+import type {
+  DocumentType,
+  MailComposeDraft,
+  OfficialDocumentDraft,
+} from '../types/academic';
 import { InstitutionalLogo } from './InstitutionalMedia';
 
 interface DocumentsModuleProps {
   draft: OfficialDocumentDraft;
   onChangeDraft: (next: OfficialDocumentDraft) => void;
+  onSendByEmail: (draft: MailComposeDraft) => void;
 }
 
 const DOC_TYPES: DocumentType[] = [
@@ -25,7 +31,11 @@ const DOC_TYPES: DocumentType[] = [
   'Comunicado',
 ];
 
-export function DocumentsModule({ draft, onChangeDraft }: DocumentsModuleProps) {
+export function DocumentsModule({
+  draft,
+  onChangeDraft,
+  onSendByEmail,
+}: DocumentsModuleProps) {
   const [copied, setCopied] = useState(false);
 
   const handleSelectDocType = (docType: DocumentType) => {
@@ -95,6 +105,18 @@ export function DocumentsModule({ draft, onChangeDraft }: DocumentsModuleProps) 
     window.print();
   };
 
+  const handleSendByEmail = () => {
+    const body = `Adjunto el documento ${draft.docType} para su revisión.`;
+    onSendByEmail({
+      to: '',
+      subject: draft.subject || `${draft.docType} institucional`,
+      body,
+      message: body,
+      documentTitle: `${draft.docType} ${draft.correlative}`.trim().slice(0, 160),
+      documentContent: buildPlainTextDocument(),
+    });
+  };
+
   return (
     <div className="space-y-6">
       {/* Encabezado del Módulo */}
@@ -149,6 +171,14 @@ export function DocumentsModule({ draft, onChangeDraft }: DocumentsModuleProps) 
           >
             <Printer className="w-3.5 h-3.5" />
             Imprimir / Exportar PDF
+          </button>
+          <button
+            type="button"
+            onClick={handleSendByEmail}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-slate-700 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap"
+          >
+            <Mail className="w-3.5 h-3.5" />
+            Enviar por correo
           </button>
         </div>
       </div>

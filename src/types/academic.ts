@@ -7,7 +7,11 @@ export type ModuleId =
   | 'mail'
   | 'control-study';
 
-export type AssistantArea = 'direccion' | 'control_estudios';
+export type AssistantArea =
+  | 'direccion'
+  | 'coordinacion'
+  | 'control_estudios'
+  | 'secretaria';
 
 export type Specialty =
   | 'Informática'

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
   ChevronDown,
@@ -34,6 +34,7 @@ import type {
   BulletinNotice,
   CalendarMilestone,
   ChatMessage,
+  MailComposeDraft,
   ModuleId,
   OfficialDocumentDraft,
   ScheduleEntry,
@@ -49,7 +50,7 @@ interface SessionState {
   roles: WorkspaceRole[];
 }
 
-type PrimaryRole = 'direction' | 'control-studies' | 'secretariat';
+type PrimaryRole = 'direction' | 'coordination' | 'control-studies' | 'secretariat';
 
 const ADMIN_MASTER_EMAIL = 'iadmindireccioniutirla@gmail.com';
 
@@ -59,9 +60,9 @@ const STORAGE_KEYS = {
   notices: 'iutirla_pzo_notices_v1',
   draft: 'iutirla_pzo_doc_draft_v1',
   chat: 'iutirla_pzo_chat_v1',
+  coordinationChat: 'iutirla_pzo_chat_coordination_v1',
   controlStudyChat: 'iutirla_pzo_chat_control_study_v1',
   secretariatChat: 'iutirla_pzo_chat_secretariat_v1',
-  assistantArea: 'iutirla_pzo_assistant_area_v1',
   session: 'iutirla_pzo_session_v1',
 };
 
@@ -112,18 +113,44 @@ function resolveAccountRole(session: SessionState | null): PrimaryRole {
   ) {
     return 'control-studies';
   }
+  if (session.roles.includes('coordination')) return 'coordination';
   return 'direction';
 }
 
 function roleBadgeLabel(role: PrimaryRole): string {
   if (role === 'control-studies') return 'Control de estudio';
   if (role === 'secretariat') return 'Secretaría';
+  if (role === 'coordination') return 'Coordinación';
   return 'Dirección';
 }
 
 function mapRoleToAssistantArea(role: PrimaryRole): AssistantArea {
   if (role === 'control-studies') return 'control_estudios';
+  if (role === 'coordination') return 'coordinacion';
+  if (role === 'secretariat') return 'secretaria';
   return 'direccion';
+}
+
+function mapAssistantAreaToRole(area: AssistantArea): PrimaryRole {
+  if (area === 'control_estudios') return 'control-studies';
+  if (area === 'coordinacion') return 'coordination';
+  if (area === 'secretaria') return 'secretariat';
+  return 'direction';
+}
+
+function isAssistantArea(value: unknown): value is AssistantArea {
+  return (
+    value === 'direccion' ||
+    value === 'coordinacion' ||
+    value === 'control_estudios' ||
+    value === 'secretaria'
+  );
+}
+
+function defaultModuleForRole(role: PrimaryRole): ModuleId {
+  if (role === 'control-studies') return 'assistant';
+  if (role === 'secretariat') return 'documents';
+  return 'dashboard';
 }
 
 function sanitizeModuleForRole(module: ModuleId): ModuleId {
@@ -201,6 +228,11 @@ export default function App() {
   const [assistantArea, setAssistantArea] = useState<AssistantArea>(() =>
     mapRoleToAssistantArea(resolveAccountRole(readValidSession())),
   );
+  const assistantAreaRef = useRef(assistantArea);
+  const areaPreferenceSavingRef = useRef(false);
+  const areaPreferenceRevisionRef = useRef(0);
+  const [areaPreferenceError, setAreaPreferenceError] = useState<string | null>(null);
+  const [areaPreferenceSaving, setAreaPreferenceSaving] = useState(false);
 
   const [schedules, setSchedules] = useState<ScheduleEntry[]>(() =>
     readStorage(STORAGE_KEYS.schedules, INITIAL_SCHEDULES),
@@ -214,10 +246,14 @@ export default function App() {
   const [docDraft, setDocDraft] = useState<OfficialDocumentDraft>(() =>
     readStorage(STORAGE_KEYS.draft, DEFAULT_DRAFT),
   );
+  const [mailComposeDraft, setMailComposeDraft] = useState<MailComposeDraft | null>(null);
 
   const getChatKeyForCurrentUser = (area: AssistantArea, role: PrimaryRole): string => {
     if (role === 'control-studies' || area === 'control_estudios') {
       return STORAGE_KEYS.controlStudyChat;
+    }
+    if (role === 'coordination' || area === 'coordinacion') {
+      return STORAGE_KEYS.coordinationChat;
     }
     if (role === 'secretariat') {
       return STORAGE_KEYS.secretariatChat;
@@ -308,12 +344,66 @@ export default function App() {
   }, [assistantArea, effectiveRole, chatMessages]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.assistantArea, JSON.stringify(assistantArea));
-    } catch {
-      // ignore storage quota issues
-    }
+    assistantAreaRef.current = assistantArea;
   }, [assistantArea]);
+
+  useEffect(() => {
+    if (!canSwitchAreas || !session) return;
+    let active = true;
+    const syncWorkspaceArea = async () => {
+      if (areaPreferenceSavingRef.current) return;
+      const requestRevision = areaPreferenceRevisionRef.current;
+      try {
+        const response = await fetch('/api/workspace/assistant-area', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        const data = (await response.json()) as {
+          assistantArea?: unknown;
+          error?: string;
+        };
+        if (!response.ok || !isAssistantArea(data.assistantArea)) {
+          throw new Error(data.error || 'No se pudo consultar el área compartida.');
+        }
+        if (
+          !active ||
+          areaPreferenceSavingRef.current ||
+          requestRevision !== areaPreferenceRevisionRef.current
+        ) {
+          return;
+        }
+        setAreaPreferenceError(null);
+        if (assistantAreaRef.current !== data.assistantArea) {
+          const nextRole = mapAssistantAreaToRole(data.assistantArea);
+          assistantAreaRef.current = data.assistantArea;
+          setAssistantArea(data.assistantArea);
+          setInspectedRole(nextRole);
+          setChatMessages(
+            readStorage(getChatKeyForCurrentUser(data.assistantArea, nextRole), []),
+          );
+          setActiveModule(defaultModuleForRole(nextRole));
+        }
+      } catch (error) {
+        if (active) {
+          setAreaPreferenceError(
+            error instanceof Error
+              ? error.message
+              : 'No se pudo consultar el área compartida en Firebase.',
+          );
+        }
+      }
+    };
+
+    void syncWorkspaceArea();
+    const intervalId = window.setInterval(() => void syncWorkspaceArea(), 15000);
+    const handleFocus = () => void syncWorkspaceArea();
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [canSwitchAreas, session]);
 
   const { conflicts, conflictingEntryIds } = useMemo(
     () => detectScheduleConflicts(schedules),
@@ -332,27 +422,48 @@ export default function App() {
   }, [schedules, conflicts.length, notices.length]);
 
   const assistantWorkspaceContext = useMemo(() => {
-    if (assistantArea !== 'control_estudios') return workspaceContext;
-    const controlStudySchedule = SCHEDULE_DATA.map((block) =>
-      [
-        block.timeRange,
-        ...(['lunes', 'martes', 'miercoles', 'jueves', 'viernes'] as const).map(
-          (day) =>
-            `${day}: ${block.days[day] ?? 'Sin actividad'}${block.rooms[day] ? ` (Aula ${block.rooms[day]})` : ''}`,
-        ),
-      ].join(' | '),
-    );
-    return [
-      'Área de respuesta seleccionada: Control de Estudios.',
-      'Ingreso institucional registrado: 07:30 AM.',
-      'Horario: Informática, Segundo Trimestre.',
-      ...controlStudySchedule,
-      'Capturas de comprobantes en esta Suite: máximo 6 MB; registro solo local, sin envío automático al SAA ni por correo.',
-      'Avales/facturas: solo solicitudes y copias locales; la emisión oficial requiere validación institucional.',
-      'Mora: el plazo de 15 días se aplica solo si corresponde al caso confirmado; vencido el plazo, orientar a Atención al Cliente.',
-      'Asistencia y permisos: no hay requisitos específicos confirmados; usar [DATO PENDIENTE DE CONFIRMAR].',
-      workspaceContext,
-    ].join('\n');
+    const areaLabel = {
+      direccion: 'Dirección',
+      coordinacion: 'Coordinación Académica',
+      control_estudios: 'Control de Estudios',
+      secretaria: 'Secretaría',
+    }[assistantArea];
+    const contextLines = [`Área de respuesta seleccionada: ${areaLabel}.`];
+
+    if (assistantArea === 'control_estudios') {
+      const controlStudySchedule = SCHEDULE_DATA.map((block) =>
+        [
+          block.timeRange,
+          ...(['lunes', 'martes', 'miercoles', 'jueves', 'viernes'] as const).map(
+            (day) =>
+              `${day}: ${block.days[day] ?? 'Sin actividad'}${block.rooms[day] ? ` (Aula ${block.rooms[day]})` : ''}`,
+          ),
+        ].join(' | '),
+      );
+      contextLines.push(
+        'Ingreso institucional registrado: 07:30 AM.',
+        'Horario: Informática, Segundo Trimestre.',
+        ...controlStudySchedule,
+        'Los registros de asistencia, permisos y pagos no están habilitados en la interfaz activa; no afirmes que se consultaron o guardaron.',
+        'Avales/facturas: la emisión oficial requiere validación institucional.',
+        'Asistencia y permisos: no hay requisitos específicos confirmados; usar [DATO PENDIENTE DE CONFIRMAR].',
+      );
+    } else if (assistantArea === 'secretaria') {
+      contextLines.push(
+        'Funciones visibles: preparación de documentos, cartelera/trámites y correo institucional de solo envío.',
+        'Los borradores, avisos e hitos de esta suite se guardan en el navegador y no se sincronizan entre dispositivos.',
+        'No afirmes que un documento fue enviado, registrado o aprobado sin confirmación explícita.',
+      );
+    } else if (assistantArea === 'coordinacion') {
+      contextLines.push(
+        'Funciones visibles: planificación de horarios/carga, seguimiento académico, cartelera/trámites y preparación de documentos.',
+        'Los datos operativos disponibles en el contexto son locales al navegador y pueden no estar actualizados en otros dispositivos.',
+        'No afirmes que un horario, carga docente o decisión fue aprobada si el contexto no lo confirma.',
+      );
+    }
+
+    contextLines.push(workspaceContext);
+    return contextLines.join('\n');
   }, [assistantArea, workspaceContext]);
 
   const handleAuthenticated = (email: string, expiresAt: number, roles: WorkspaceRole[]) => {
@@ -363,6 +474,7 @@ export default function App() {
     setSession(nextSession);
     setInspectedRole(nextRole);
     setLoginError(null);
+    setAreaPreferenceError(null);
     setAssistantArea(nextArea);
     setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, nextRole), []));
 
@@ -392,19 +504,39 @@ export default function App() {
     }
   };
 
-  const handleSwitchAreaAsAdmin = (targetRole: PrimaryRole) => {
-    if (!canSwitchAreas) return;
-    setInspectedRole(targetRole);
+  const handleSwitchAreaAsAdmin = async (targetRole: PrimaryRole) => {
+    if (!canSwitchAreas || areaPreferenceSavingRef.current) return;
     const nextArea = mapRoleToAssistantArea(targetRole);
-    setAssistantArea(nextArea);
-    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, targetRole), []));
-
-    if (targetRole === 'control-studies') {
-      setActiveModule('assistant');
-    } else if (targetRole === 'secretariat') {
-      setActiveModule('documents');
-    } else {
-      setActiveModule('dashboard');
+    areaPreferenceSavingRef.current = true;
+    areaPreferenceRevisionRef.current += 1;
+    setAreaPreferenceSaving(true);
+    setAreaPreferenceError(null);
+    try {
+      const response = await fetch('/api/workspace/assistant-area', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body: JSON.stringify({ assistantArea: nextArea }),
+      });
+      const data = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error || 'No se pudo guardar el área compartida.');
+      }
+      assistantAreaRef.current = nextArea;
+      setInspectedRole(targetRole);
+      setAssistantArea(nextArea);
+      setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, targetRole), []));
+      setActiveModule(defaultModuleForRole(targetRole));
+    } catch (error) {
+      setAreaPreferenceError(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo guardar el área compartida en Firebase.',
+      );
+    } finally {
+      areaPreferenceSavingRef.current = false;
+      setAreaPreferenceSaving(false);
     }
   };
 
@@ -413,18 +545,16 @@ export default function App() {
     if (safeModule !== 'schedules') {
       setScheduleSpecialtyFilter('Todas');
     }
-    if (module === 'control-study' && assistantArea !== 'control_estudios') {
-      setAssistantArea('control_estudios');
-      setChatMessages(readStorage(STORAGE_KEYS.controlStudyChat, []));
+    if (module === 'control-study' && canSwitchAreas) {
+      void handleSwitchAreaAsAdmin('control-studies');
     }
     setActiveModule(safeModule);
     setMobileMenuOpen(false);
   };
 
   const handleAssistantAreaChange = (nextArea: AssistantArea) => {
-    if (nextArea === assistantArea) return;
-    setAssistantArea(nextArea);
-    setChatMessages(readStorage(getChatKeyForCurrentUser(nextArea, effectiveRole), []));
+    if (!canSwitchAreas || nextArea === assistantArea) return;
+    void handleSwitchAreaAsAdmin(mapAssistantAreaToRole(nextArea));
   };
 
   const handleInspectSpecialtySchedule = (specialty: Specialty) => {
@@ -493,6 +623,15 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
       cityAndDate: prev.cityAndDate || 'Puerto Ordaz, Estado Bolívar, [FECHA]',
     }));
     setActiveModule('documents');
+  };
+
+  const handleSendDocumentByEmail = (draft: MailComposeDraft) => {
+    setMailComposeDraft(draft);
+    setActiveModule('mail');
+  };
+
+  const handleConsumeMailDraft = () => {
+    setMailComposeDraft(null);
   };
 
   const handleResetWorkspaceData = () => {
@@ -658,11 +797,13 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
                     aria-label="Cambiar área institucional"
                     value={inspectedRole}
                     onChange={(e) =>
-                      handleSwitchAreaAsAdmin(e.target.value as PrimaryRole)
+                      void handleSwitchAreaAsAdmin(e.target.value as PrimaryRole)
                     }
                     className="appearance-none bg-slate-100 hover:bg-slate-200/80 text-slate-800 font-sans text-xs font-medium pl-2.5 pr-6 py-1 rounded-md border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#8B0000]/30 cursor-pointer"
+                    disabled={areaPreferenceSaving}
                   >
                     <option value="direction">Dirección</option>
+                    <option value="coordination">Coordinación</option>
                     <option value="control-studies">Control de estudio</option>
                     <option value="secretariat">Secretaría</option>
                   </select>
@@ -692,7 +833,17 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
 
         {/* Contenido Activo */}
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8 max-w-[1320px] w-full mx-auto print:p-0 print:m-0 print:max-w-none">
-          {safeActiveModule === 'dashboard' && effectiveRole === 'direction' && (
+          {areaPreferenceError && canSwitchAreas && (
+            <div
+              role="alert"
+              className="mb-5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+            >
+              No se pudo sincronizar el panel compartido: {areaPreferenceError}
+            </div>
+          )}
+
+          {safeActiveModule === 'dashboard' &&
+            (effectiveRole === 'direction' || effectiveRole === 'coordination') && (
             <DashboardModule
               schedules={schedules}
               conflicts={conflicts}
@@ -706,18 +857,23 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
           )}
 
           {safeActiveModule === 'documents' && (
-            <DocumentsModule draft={docDraft} onChangeDraft={setDocDraft} />
+            <DocumentsModule
+              draft={docDraft}
+              onChangeDraft={setDocDraft}
+              onSendByEmail={handleSendDocumentByEmail}
+            />
           )}
 
           {safeActiveModule === 'mail' && (
             <InstitutionalMailModule
               workspace={effectiveRole}
-              initialDraft={null}
-              onConsumeDraft={() => undefined}
+              initialDraft={mailComposeDraft}
+              onConsumeDraft={handleConsumeMailDraft}
             />
           )}
 
-          {safeActiveModule === 'schedules' && effectiveRole === 'direction' && (
+          {safeActiveModule === 'schedules' &&
+            (effectiveRole === 'direction' || effectiveRole === 'coordination') && (
             <SchedulesModule
               key={scheduleSpecialtyFilter}
               entries={schedules}
@@ -746,6 +902,8 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
               messages={chatMessages}
               workspaceContext={assistantWorkspaceContext}
               assistantArea={assistantArea}
+              canChangeAssistantArea={canSwitchAreas}
+              areaPreferenceSaving={areaPreferenceSaving}
               onChangeAssistantArea={handleAssistantAreaChange}
               onUpdateMessages={setChatMessages}
               onSendDraftToDocuments={handleSendAssistantDraft}

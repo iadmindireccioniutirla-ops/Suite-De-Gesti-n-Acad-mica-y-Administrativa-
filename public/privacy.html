@@ -95,6 +95,12 @@
           y no se comparte automáticamente entre dispositivos.
         </li>
         <li>
+          La preferencia del área activa de la cuenta administradora (Dirección, Coordinación,
+          Control de Estudios o Secretaría), guardada en Firestore junto al correo institucional
+          para sincronizarla entre dispositivos que usan esa misma cuenta. Un cambio se refleja
+          en los demás dispositivos de esa cuenta.
+        </li>
+        <li>
           Consultas, respuestas y contexto operativo que la persona envía al Asistente IA. Para
           generar respuestas, estos datos se transmiten desde el servidor al proveedor de IA
           configurado, actualmente Google Gemini. No introduzca contraseñas, números de
@@ -112,7 +118,8 @@
       <p>
         La conexión con Gmail es opcional y requiere que la persona conecte la cuenta institucional
         y otorgue permiso a Google. Su finalidad es enviar mensajes y documentos confirmados por
-        la persona usuaria desde el correo institucional del área. La Suite solicita el permiso
+        la persona usuaria desde el correo institucional del área a cualquier dirección válida,
+        incluidos destinatarios externos o de otras universidades. La Suite solicita el permiso
         <code>gmail.send</code>; no solicita acceso para leer, borrar ni modificar mensajes de la
         bandeja. Los tokens de renovación se cifran con AES-256-GCM y se guardan en Firestore.
         La Suite no debe conectarse a buzones personales.
@@ -129,8 +136,9 @@
       <p>
         La información se utiliza para autenticar al personal autorizado, ofrecer las funciones
         administrativas solicitadas, mantener la seguridad y generar respuestas del asistente
-        cuando se utiliza. Firebase presta funciones de autenticación y almacenamiento de tokens
-        cifrados; Render aloja la aplicación; Google procesa la autorización y el envío solicitado;
+        cuando se utiliza. Firebase presta funciones de autenticación, guarda la preferencia del
+        área activa de la cuenta administradora y almacena tokens de Gmail cifrados; Render aloja
+        la aplicación; Google procesa la autorización y el envío solicitado;
         y Google Gemini procesa las consultas que se envían al asistente. Los servicios externos
         procesan información conforme a sus propios términos y políticas. La Suite no vende datos
         personales ni los utiliza para publicidad.

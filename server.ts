@@ -23,9 +23,19 @@ import {
   setAuthenticatedSession,
 } from './server/session';
 import {
+  COORDINATION_SYSTEM_INSTRUCTION,
   CONTROL_STUDY_SYSTEM_INSTRUCTION,
+  SECRETARIAT_SYSTEM_INSTRUCTION,
   SYSTEM_INSTRUCTION,
 } from './src/data/assistantSystemInstruction';
+import {
+  parseAssistantArea,
+  resolveAssistantAreaForRoles,
+} from './server/assistantArea';
+import {
+  getAssistantAreaPreference,
+  setAssistantAreaPreference,
+} from './server/workspacePreferences';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -41,7 +51,6 @@ interface ChatRequestBody {
   message?: unknown;
   history?: unknown;
   workspaceContext?: unknown;
-  assistantArea?: unknown;
 }
 
 function parseEmailList(raw?: string): string[] {
@@ -66,6 +75,11 @@ function resolveRolesForEmail(email: string): WorkspaceRole[] | null {
     roles.add('control-studies');
   }
 
+  const coordinationEmails = parseEmailList(process.env.COORDINATION_EMAILS);
+  if (coordinationEmails.includes(normalized)) {
+    roles.add('coordination');
+  }
+
   const directionEmails = parseEmailList(
     [
       process.env.ADMIN_EMAIL,
@@ -88,6 +102,12 @@ function resolveRolesForEmail(email: string): WorkspaceRole[] | null {
   }
 
   return roles.size > 0 ? Array.from(roles) : null;
+}
+
+function getAdminMasterEmail(): string {
+  return (process.env.ADMIN_EMAIL || 'iadmindireccioniutirla@gmail.com')
+    .trim()
+    .toLowerCase();
 }
 
 function getFirebaseWebApiKey(): string {
@@ -302,6 +322,54 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.get('/api/workspace/assistant-area', async (req: Request, res: Response) => {
+    const email = getAuthenticatedEmail(req);
+    if (!email) {
+      res.status(401).json({ error: 'Inicie sesión para consultar el área activa.' });
+      return;
+    }
+    if (email !== getAdminMasterEmail()) {
+      res.status(403).json({ error: 'Esta preferencia solo está disponible para la cuenta administradora.' });
+      return;
+    }
+
+    try {
+      const assistantArea = parseAssistantArea(await getAssistantAreaPreference(email));
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ assistantArea: assistantArea ?? 'direccion' });
+    } catch (err) {
+      console.error('[workspace/assistant-area] No se pudo leer la preferencia:', err);
+      res.status(503).json({ error: 'No se pudo consultar el área sincronizada en Firebase.' });
+    }
+  });
+
+  app.put('/api/workspace/assistant-area', async (req: Request, res: Response) => {
+    const email = getAuthenticatedEmail(req);
+    if (!email) {
+      res.status(401).json({ error: 'Inicie sesión para cambiar el área activa.' });
+      return;
+    }
+    if (email !== getAdminMasterEmail()) {
+      res.status(403).json({ error: 'Esta preferencia solo está disponible para la cuenta administradora.' });
+      return;
+    }
+
+    const assistantArea = parseAssistantArea(req.body?.assistantArea);
+    if (!assistantArea) {
+      res.status(400).json({ error: 'El área seleccionada no es válida.' });
+      return;
+    }
+
+    try {
+      await setAssistantAreaPreference(email, assistantArea);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, assistantArea });
+    } catch (err) {
+      console.error('[workspace/assistant-area] No se pudo guardar la preferencia:', err);
+      res.status(503).json({ error: 'No se pudo guardar el área sincronizada en Firebase.' });
+    }
+  });
+
   const requireMailSession = (req: Request, res: Response) => {
     if (!getSessionSecret()) {
       res.status(503).json({
@@ -464,6 +532,17 @@ async function startServer() {
 
   app.post('/api/assistant/chat', async (req: Request, res: Response) => {
     try {
+      const email = getAuthenticatedEmail(req);
+      if (!email) {
+        res.status(401).json({ error: 'Inicie sesión para usar el asistente institucional.' });
+        return;
+      }
+      const roles = resolveRolesForEmail(email);
+      if (!roles) {
+        res.status(403).json({ error: 'Esta cuenta no tiene acceso al asistente institucional.' });
+        return;
+      }
+
       const body = (req.body ?? {}) as ChatRequestBody;
       const rawMessage = typeof body.message === 'string' ? body.message.trim() : '';
 
@@ -497,12 +576,24 @@ async function startServer() {
         typeof body.workspaceContext === 'string' && body.workspaceContext.trim()
           ? body.workspaceContext.trim().slice(0, 2000)
           : '';
-      const assistantArea =
-        body.assistantArea === 'control_estudios' ? 'control_estudios' : 'direccion';
-      const systemInstruction =
-        assistantArea === 'control_estudios'
-          ? CONTROL_STUDY_SYSTEM_INSTRUCTION
-          : SYSTEM_INSTRUCTION;
+      let assistantArea = resolveAssistantAreaForRoles(roles);
+      if (email === getAdminMasterEmail()) {
+        try {
+          assistantArea =
+            parseAssistantArea(await getAssistantAreaPreference(email)) ?? 'direccion';
+        } catch (err) {
+          console.error('[assistant/chat] No se pudo consultar el área sincronizada:', err);
+          res.status(503).json({ error: 'No se pudo consultar el área activa en Firebase.' });
+          return;
+        }
+      }
+      const systemInstructionByArea = {
+        direccion: SYSTEM_INSTRUCTION,
+        coordinacion: COORDINATION_SYSTEM_INSTRUCTION,
+        control_estudios: CONTROL_STUDY_SYSTEM_INSTRUCTION,
+        secretaria: SECRETARIAT_SYSTEM_INSTRUCTION,
+      };
+      const systemInstruction = systemInstructionByArea[assistantArea];
 
       const ai = getGeminiClient();
 

@@ -489,6 +489,9 @@ export function InstitutionalMailModule({
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#8B0000] focus:outline-none focus:ring-2 focus:ring-[#8B0000]/15"
                   placeholder="persona@correo.com"
                 />
+                <p className="mt-1 text-xs text-slate-500">
+                  Puede ser cualquier dirección de correo válida, incluso de otra universidad. El mensaje saldrá de la cuenta institucional conectada.
+                </p>
               </div>
               <div>
                 <label htmlFor="mail-subject" className="mb-1 block text-xs font-medium text-slate-700">
