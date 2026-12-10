@@ -343,4 +343,111 @@ export function LoginScreen({ initialError, onAuthenticated }: LoginScreenProps)
           </button>
           {!firebaseAuth && (
             <p className="-mt-3 text-center text-xs text-slate-500">
-              El inicio con Google se habilitar
+              El inicio con Google se habilitará al configurar Firebase en Render.
+            </p>
+          )}
+          <div className="flex items-center gap-3 text-xs text-slate-400">
+            <span className="h-px flex-1 bg-slate-200" />
+            <span>o usa correo y contraseña</span>
+            <span className="h-px flex-1 bg-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="login-email" className="mb-1.5 block text-sm font-medium text-slate-700">
+              Correo institucional
+            </label>
+            <div className="relative">
+              <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                id="login-email"
+                type="email"
+                autoComplete="username"
+                required
+                value={email}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  setResetMessage(null);
+                }}
+                className="w-full rounded-lg border border-slate-300 py-2.5 pl-10 pr-3 text-sm text-slate-900 outline-none transition focus:border-[#8B0000] focus:ring-2 focus:ring-[#8B0000]/15"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="login-password" className="mb-1.5 block text-sm font-medium text-slate-700">
+              Contraseña
+            </label>
+            <div className="relative">
+              <LockKeyhole className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                id="login-password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                className="w-full rounded-lg border border-slate-300 py-2.5 pl-10 pr-11 text-sm text-slate-900 outline-none transition focus:border-[#8B0000] focus:ring-2 focus:ring-[#8B0000]/15"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((visible) => !visible)}
+                aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                aria-pressed={showPassword}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#8B0000]/30 rounded"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="-mt-3 text-right">
+            <button
+              type="button"
+              onClick={() => void handlePasswordReset()}
+              disabled={!firebaseAuth || isSubmitting || isGoogleSubmitting || isResettingPassword}
+              className="text-xs font-medium text-[#8B0000] underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isResettingPassword ? 'Enviando enlace...' : '¿Olvidaste tu contraseña?'}
+            </button>
+          </div>
+
+          {resetMessage && (
+            <p
+              role="status"
+              className="rounded-lg border border-green-200 bg-green-50 px-3 py-2.5 text-sm leading-relaxed text-green-800"
+            >
+              {resetMessage}
+            </p>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm leading-relaxed text-red-800"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={isSubmitting || isGoogleSubmitting || isResettingPassword || !email.trim() || !password}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#8B0000] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#6E0000] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isSubmitting ? (
+              <>
+                <LoaderCircle className="h-4 w-4 animate-spin" />
+                Verificando acceso...
+              </>
+            ) : (
+              'Iniciar sesión'
+            )}
+          </button>
+          <p className="text-center text-xs text-slate-500">
+            La sesión se cerrará automáticamente después de 12 horas.
+          </p>
+        </form>
+      </section>
+    </main>
+  );
+}
