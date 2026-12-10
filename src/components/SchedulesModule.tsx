@@ -5,9 +5,11 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  Eye,
+  EyeOff,
+  FileDown,
   Pencil,
   Plus,
-  Printer,
   Search,
   Trash2,
   X,
@@ -83,6 +85,7 @@ export function SchedulesModule({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [onlyConflicts, setOnlyConflicts] = useState<boolean>(false);
   const [copiedTsv, setCopiedTsv] = useState<boolean>(false);
+  const [showPdfPreview, setShowPdfPreview] = useState<boolean>(false);
 
   const availableQuarters = useMemo(
     () => Array.from(new Set(entries.map((e) => e.quarter))),
@@ -207,6 +210,48 @@ export function SchedulesModule({
     URL.revokeObjectURL(url);
   };
 
+  const handleExportPdf = () => {
+    const previousTitle = document.title;
+    const specSlug =
+      specialtyFilter === 'Todas'
+        ? 'General'
+        : specialtyFilter.replace(/\s+/g, '-');
+    document.title = `Carga-Academica-IUTIRLA-PZO-${specSlug}`;
+
+    const restoreTitle = () => {
+      document.title = previousTitle;
+      window.removeEventListener('afterprint', restoreTitle);
+    };
+    window.addEventListener('afterprint', restoreTitle);
+    window.print();
+    setTimeout(restoreTitle, 1500);
+  };
+
+  const filteredSectionsCount = useMemo(
+    () => new Set(filteredEntries.map((e) => `${e.specialty}-${e.section}`)).size,
+    [filteredEntries],
+  );
+
+  const filteredTeachersCount = useMemo(
+    () => new Set(filteredEntries.map((e) => e.teacher.trim()).filter(Boolean)).size,
+    [filteredEntries],
+  );
+
+  const filteredConflictsCount = useMemo(
+    () => filteredEntries.filter((e) => conflictingEntryIds.has(e.id)).length,
+    [filteredEntries, conflictingEntryIds],
+  );
+
+  const formattedEmissionDate = useMemo(
+    () =>
+      new Intl.DateTimeFormat('es-VE', {
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric',
+      }).format(new Date()),
+    [],
+  );
+
   return (
     <div className="space-y-6">
       {/* Encabezado */}
@@ -252,11 +297,28 @@ export function SchedulesModule({
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() => setShowPdfPreview((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
+          >
+            {showPdfPreview ? (
+              <>
+                <EyeOff className="w-3.5 h-3.5 text-[#8B0000]" />
+                Ocultar vista PDF
+              </>
+            ) : (
+              <>
+                <Eye className="w-3.5 h-3.5 text-[#8B0000]" />
+                Vista previa PDF
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={handleExportPdf}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#8B0000] rounded-lg hover:bg-[#6E0000] transition-colors whitespace-nowrap"
           >
-            <Printer className="w-3.5 h-3.5" />
-            Imprimir cartelera
+            <FileDown className="w-3.5 h-3.5" />
+            Exportar PDF
           </button>
         </div>
       </div>
@@ -478,20 +540,77 @@ export function SchedulesModule({
         </div>
       </form>
 
-      {/* Filtros y Tabla */}
-      <div className="print-only-container bg-white border border-slate-200 rounded-lg overflow-hidden">
-        {/* Encabezado solo visible al imprimir cartelera */}
-        <div className="hidden print:flex items-center gap-4 p-4 border-b-2 border-[#8B0000]">
-          <InstitutionalLogo className="w-12 h-12" />
-          <div>
-            <p className="text-xs font-bold text-[#8B0000]">
-              IUTIRLA — EXTENSIÓN PUERTO ORDAZ · CARTELERA DE HORARIOS Y CARGA ACADÉMICA
-            </p>
-            <p className="text-[11px] text-slate-600">
-              Especialidad: {specialtyFilter} · Turno: {shiftFilter} · Trimestre: {quarterFilter}
-            </p>
+      {/* Filtros y Tabla (Imprimible / Exportable a PDF) */}
+      <div
+        className={`print-only-container bg-white border border-slate-200 rounded-lg overflow-hidden ${
+          showPdfPreview ? 'p-6 sm:p-8' : ''
+        }`}
+      >
+        {/* Membrete Formal para Impresión / Vista Previa PDF */}
+        <header
+          className={`${
+            showPdfPreview ? 'block' : 'hidden print:block'
+          } pb-4 mb-4 border-b-2 border-[#8B0000] ${
+            showPdfPreview ? '' : 'px-1 pt-1'
+          }`}
+        >
+          <div className="flex items-center gap-4">
+            <InstitutionalLogo className="w-14 h-14 sm:w-16 sm:h-16" />
+            <div className="flex-1">
+              <p className="text-[10px] font-semibold tracking-wider text-slate-700">
+                REPÚBLICA BOLIVARIANA DE VENEZUELA
+              </p>
+              <p className="text-[10px] font-semibold tracking-wider text-slate-700">
+                MINISTERIO DEL PODER POPULAR PARA LA EDUCACIÓN UNIVERSITARIA
+              </p>
+              <h3 className="text-sm font-bold text-[#8B0000] mt-0.5">
+                INSTITUTO UNIVERSITARIO DE TECNOLOGÍA INDUSTRIAL &ldquo;RODOLFO LOERO ARISMENDI&rdquo;
+              </h3>
+              <p className="text-xs font-medium text-slate-600">
+                EXTENSIÓN PUERTO ORDAZ · CIUDAD GUAYANA, ESTADO BOLÍVAR
+              </p>
+            </div>
+            <div className="text-right text-[11px] text-slate-600 shrink-0">
+              <p className="font-semibold text-slate-900">PLANIFICACIÓN DE CARGA HORARIA</p>
+              <p>Emisión: {formattedEmissionDate}</p>
+            </div>
           </div>
-        </div>
+          <div className="mt-2.5 h-0.5 bg-[#B88D28]/60" />
+
+          {/* Resumen de Filtros y Totales para el PDF */}
+          <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px] bg-slate-50 border border-slate-200 rounded-md px-3 py-2">
+            <div>
+              <span className="text-slate-500 block">Especialidad / Turno</span>
+              <span className="font-semibold text-slate-900">
+                {specialtyFilter} · {shiftFilter}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Trimestre / Sección</span>
+              <span className="font-semibold text-slate-900">
+                {quarterFilter} · {sectionFilter}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Resumen de Carga</span>
+              <span className="font-mono tabular-nums font-semibold text-slate-900">
+                {filteredEntries.length} bloques · {filteredSectionsCount} secc. · {filteredTeachersCount} doc.
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Validación Horaria</span>
+              <span
+                className={`font-semibold ${
+                  filteredConflictsCount > 0 ? 'text-[#DC2626]' : 'text-[#16A34A]'
+                }`}
+              >
+                {filteredConflictsCount > 0
+                  ? `${filteredConflictsCount} bloque(s) con cruce`
+                  : 'Validada sin cruces'}
+              </span>
+            </div>
+          </div>
+        </header>
 
         {/* Barra de Filtros */}
         <div className="no-print p-4 border-b border-slate-200 bg-slate-50/60 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
@@ -686,6 +805,41 @@ export function SchedulesModule({
             </table>
           </div>
         )}
+
+        {/* Pie Formal de Firmas para Impresión / Vista Previa PDF */}
+        <footer
+          className={`${
+            showPdfPreview ? 'block' : 'hidden print:block'
+          } print-break-inside-avoid mt-10 pt-6 border-t border-slate-200 ${
+            showPdfPreview ? '' : 'px-2 pb-2'
+          }`}
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-10 max-w-2xl mx-auto text-center">
+            <div className="space-y-1 pt-6">
+              <div className="border-t border-slate-800 pt-2">
+                <p className="text-xs font-bold text-slate-900">
+                  [NOMBRE DEL COORDINADOR(A) ACADÉMICO]
+                </p>
+                <p className="text-[11px] text-slate-600">
+                  Coordinación Académica — Extensión Puerto Ordaz
+                </p>
+              </div>
+            </div>
+            <div className="space-y-1 pt-6">
+              <div className="border-t border-slate-800 pt-2">
+                <p className="text-xs font-bold text-slate-900">
+                  [NOMBRE DEL DIRECTOR(A) DE EXTENSIÓN]
+                </p>
+                <p className="text-[11px] text-slate-600">
+                  Dirección de Extensión — IUTIRLA Puerto Ordaz
+                </p>
+              </div>
+            </div>
+          </div>
+          <p className="text-center text-[10px] text-slate-400 mt-5">
+            [SELLO HÚMEDO INSTITUCIONAL — DOCUMENTO DE CONTROL ACADÉMICO]
+          </p>
+        </footer>
       </div>
     </div>
   );
