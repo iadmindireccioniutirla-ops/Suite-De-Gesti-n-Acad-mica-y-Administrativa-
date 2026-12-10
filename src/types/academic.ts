@@ -4,6 +4,7 @@ export type ModuleId =
   | 'schedules'
   | 'bulletin'
   | 'assistant'
+  | 'mail'
   | 'control-study';
 
 export type AssistantArea = 'direccion' | 'control_estudios';

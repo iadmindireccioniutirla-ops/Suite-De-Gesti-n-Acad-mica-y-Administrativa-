@@ -2,12 +2,10 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   AlertCircle,
-  Inbox,
   LoaderCircle,
   Mail,
   Paperclip,
   RefreshCw,
-  Reply,
   Send,
   X,
 } from 'lucide-react';
@@ -25,48 +23,16 @@ interface MailboxStatus {
   mailboxEmail: string;
 }
 
-interface MailMessageSummary {
-  id: string;
-  threadId: string;
-  from: string;
-  subject: string;
-  date: string;
-  snippet: string;
-  unread: boolean;
-}
-
-interface MailMessageDetail extends MailMessageSummary {
-  to: string;
-  replyTo: string;
-  body: string;
-}
-
 interface ComposeState {
-  mode: 'send' | 'reply';
   to: string;
   subject: string;
   message: string;
   documentTitle: string;
   documentContent: string;
-  replyMessageId: string;
-  replyToLabel: string;
 }
 
 interface ApiError {
   error?: string;
-}
-
-function workspaceLabel(workspace: WorkspaceRole): string {
-  if (workspace === 'control-studies') return 'Control de Estudios';
-  if (workspace === 'secretariat') return 'Secretaría';
-  if (workspace === 'coordination') return 'Coordinación';
-  return 'Dirección';
-}
-
-function workspaceMailbox(workspace: WorkspaceRole): string {
-  if (workspace === 'control-studies') return 'iacontroldeestudioiutirlag@gmail.com';
-  if (workspace === 'secretariat') return 'iasecretariaiutirlag@gmail.com';
-  return 'iadmindireccioniutirla@gmail.com';
 }
 
 const MAIL_ATTACHMENT_TYPES: Record<string, string> = {
@@ -77,6 +43,13 @@ const MAIL_ATTACHMENT_TYPES: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
 };
+
+function workspaceLabel(workspace: WorkspaceRole): string {
+  if (workspace === 'control-studies') return 'Control de Estudios';
+  if (workspace === 'secretariat') return 'Secretaría';
+  if (workspace === 'coordination') return 'Coordinación';
+  return 'Dirección';
+}
 
 function mailAttachmentType(filename: string): string | null {
   const extension = filename.slice(filename.lastIndexOf('.')).toLowerCase();
@@ -100,16 +73,6 @@ async function readApiResponse<T>(response: Response): Promise<T> {
   return payload as T;
 }
 
-function formatDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? value
-    : new Intl.DateTimeFormat('es-VE', {
-        dateStyle: 'short',
-        timeStyle: 'short',
-      }).format(date);
-}
-
 async function fileToBase64(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const parts: string[] = [];
@@ -119,14 +82,17 @@ async function fileToBase64(file: File): Promise<string> {
   return btoa(parts.join(''));
 }
 
-function oauthCallbackNotice(status: string): { tone: 'success' | 'warning' | 'error'; text: string } {
+function callbackNotice(status: string): {
+  tone: 'success' | 'warning' | 'error';
+  text: string;
+} {
   const messages: Record<
     string,
     { tone: 'success' | 'warning' | 'error'; text: string }
   > = {
     connected: {
       tone: 'success',
-      text: 'La cuenta institucional quedó conectada. Ya puede consultar la bandeja y enviar respuestas.',
+      text: 'La cuenta institucional quedó conectada. Ya puede enviar correos y documentos.',
     },
     cancelled: {
       tone: 'warning',
@@ -138,7 +104,7 @@ function oauthCallbackNotice(status: string): { tone: 'success' | 'warning' | 'e
     },
     reauthorize: {
       tone: 'error',
-      text: 'Google no entregó un permiso de renovación. Revoque el acceso anterior en su cuenta Google y vuelva a conectar.',
+      text: 'Google no entregó permiso de renovación. Revoque el acceso anterior y vuelva a conectar.',
     },
     not_authorized: {
       tone: 'error',
@@ -169,10 +135,7 @@ export function InstitutionalMailModule({
   onConsumeDraft,
 }: InstitutionalMailModuleProps) {
   const [mailboxStatus, setMailboxStatus] = useState<MailboxStatus | null>(null);
-  const [messages, setMessages] = useState<MailMessageSummary[]>([]);
-  const [selectedMessage, setSelectedMessage] = useState<MailMessageDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [messageLoading, setMessageLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -189,7 +152,7 @@ export function InstitutionalMailModule({
     const mailStatus = url.searchParams.get('mailStatus');
     const returnWorkspace = url.searchParams.get('workspace');
     if (mailStatus) {
-      setNotice(oauthCallbackNotice(mailStatus));
+      setNotice(callbackNotice(mailStatus));
       url.searchParams.delete('mailStatus');
       url.searchParams.delete('workspace');
       window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
@@ -200,14 +163,11 @@ export function InstitutionalMailModule({
   useEffect(() => {
     if (!initialDraft) return;
     setCompose({
-      mode: 'send',
       to: initialDraft.to ?? '',
       subject: initialDraft.subject ?? '',
-      message: initialDraft.message ?? '',
+      message: initialDraft.message ?? initialDraft.body ?? '',
       documentTitle: initialDraft.documentTitle ?? '',
       documentContent: initialDraft.documentContent ?? '',
-      replyMessageId: '',
-      replyToLabel: '',
     });
     setAttachment(null);
     setConfirmed(false);
@@ -220,25 +180,14 @@ export function InstitutionalMailModule({
     const loadMailbox = async () => {
       setLoading(true);
       setError(null);
-      setSelectedMessage(null);
-      setMessages([]);
       setMailboxStatus(null);
       try {
-        const statusResponse = await fetch(
+        const response = await fetch(
           `/api/mail/status?workspace=${encodeURIComponent(workspace)}`,
           { credentials: 'same-origin', cache: 'no-store' },
         );
-        const status = await readApiResponse<MailboxStatus>(statusResponse);
-        if (!active) return;
-        setMailboxStatus(status);
-        if (status.connected) {
-          const inboxResponse = await fetch(
-            `/api/mail/messages?workspace=${encodeURIComponent(workspace)}`,
-            { credentials: 'same-origin', cache: 'no-store' },
-          );
-          const inbox = await readApiResponse<{ messages: MailMessageSummary[] }>(inboxResponse);
-          if (active) setMessages(inbox.messages);
-        }
+        const status = await readApiResponse<MailboxStatus>(response);
+        if (active) setMailboxStatus(status);
       } catch (loadError: unknown) {
         if (active) {
           setError(
@@ -277,62 +226,6 @@ export function InstitutionalMailModule({
     }
   };
 
-  const handleOpenMessage = async (id: string) => {
-    setMessageLoading(true);
-    setError(null);
-    try {
-      const response = await fetch(
-        `/api/mail/messages/${encodeURIComponent(id)}?workspace=${encodeURIComponent(workspace)}`,
-        { credentials: 'same-origin', cache: 'no-store' },
-      );
-      const result = await readApiResponse<{ message: MailMessageDetail }>(response);
-      setSelectedMessage(result.message);
-    } catch (detailError: unknown) {
-      setError(
-        detailError instanceof Error
-          ? detailError.message
-          : 'No se pudo abrir el mensaje.',
-      );
-    } finally {
-      setMessageLoading(false);
-    }
-  };
-
-  const handleNewMessage = () => {
-    setCompose({
-      mode: 'send',
-      to: '',
-      subject: '',
-      message: '',
-      documentTitle: '',
-      documentContent: '',
-      replyMessageId: '',
-      replyToLabel: '',
-    });
-    setAttachment(null);
-    setConfirmed(false);
-    setError(null);
-  };
-
-  const handleReply = () => {
-    if (!selectedMessage) return;
-    setCompose({
-      mode: 'reply',
-      to: '',
-      subject: selectedMessage.subject.startsWith('Re:')
-        ? selectedMessage.subject
-        : `Re: ${selectedMessage.subject}`,
-      message: '',
-      documentTitle: '',
-      documentContent: '',
-      replyMessageId: selectedMessage.id,
-      replyToLabel: selectedMessage.replyTo || selectedMessage.from,
-    });
-    setAttachment(null);
-    setConfirmed(false);
-    setError(null);
-  };
-
   const handleSend = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!compose || !confirmed) return;
@@ -341,12 +234,10 @@ export function InstitutionalMailModule({
     try {
       const body: Record<string, unknown> = {
         workspace,
+        to: compose.to,
+        subject: compose.subject,
         message: compose.message,
       };
-      if (compose.mode === 'send') {
-        body.to = compose.to;
-        body.subject = compose.subject;
-      }
       if (attachment) {
         const contentType = mailAttachmentType(attachment.name);
         if (!contentType) throw new Error('El tipo del archivo adjunto ya no está permitido.');
@@ -357,11 +248,7 @@ export function InstitutionalMailModule({
         body.documentTitle = compose.documentTitle;
         body.documentContent = compose.documentContent;
       }
-      const url =
-        compose.mode === 'reply'
-          ? `/api/mail/messages/${encodeURIComponent(compose.replyMessageId)}/reply`
-          : '/api/mail/send';
-      const response = await fetch(url, {
+      const response = await fetch('/api/mail/send', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -373,13 +260,10 @@ export function InstitutionalMailModule({
       setConfirmed(false);
       setNotice({
         tone: 'success',
-        text: compose.mode === 'reply'
-          ? 'La respuesta se envió desde la cuenta institucional del área.'
-          : attachment || compose.documentContent.trim()
-            ? 'La documentación se envió; se copiaron Dirección y el correo institucional del área.'
-            : 'El correo se envió desde la cuenta institucional del área.',
+        text: attachment || compose.documentContent.trim()
+          ? 'La documentación se envió; se copió a Dirección y al correo institucional del área.'
+          : 'El correo se envió desde la cuenta institucional del área.',
       });
-      setRefreshKey((current) => current + 1);
     } catch (sendError: unknown) {
       setError(
         sendError instanceof Error
@@ -389,6 +273,19 @@ export function InstitutionalMailModule({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleNewMessage = () => {
+    setCompose({
+      to: '',
+      subject: '',
+      message: '',
+      documentTitle: '',
+      documentContent: '',
+    });
+    setAttachment(null);
+    setConfirmed(false);
+    setError(null);
   };
 
   const handleFileChange = (file: File | undefined) => {
@@ -422,10 +319,10 @@ export function InstitutionalMailModule({
             Correspondencia institucional · {workspaceLabel(workspace)}
           </p>
           <h2 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
-            Correo institucional
+            Envío de correo institucional
           </h2>
           <p className="mt-1 max-w-2xl text-sm text-slate-600">
-            Consulte solicitudes entrantes y responda o envíe documentos desde el correo oficial del área.
+            Envíe mensajes y documentación confirmada desde el correo oficial del área. Este módulo no lee la bandeja de entrada.
           </p>
         </div>
         {mailboxStatus?.connected && (
@@ -474,7 +371,7 @@ export function InstitutionalMailModule({
         </div>
       )}
 
-      {error && !compose && (
+      {error && (
         <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {error}
         </div>
@@ -483,17 +380,17 @@ export function InstitutionalMailModule({
       {loading ? (
         <div className="flex min-h-56 items-center justify-center gap-2 text-sm text-slate-500">
           <LoaderCircle className="h-4 w-4 animate-spin" />
-          Cargando conexión y bandeja...
+          Cargando conexión...
         </div>
-      ) : error && !mailboxStatus ? (
+      ) : !mailboxStatus ? (
         <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-700">
-          No se pudo consultar el estado de la conexión del correo. Verifique la disponibilidad del servidor y vuelva a actualizar.
+          No se pudo consultar la conexión del correo. Verifique su sesión y vuelva a actualizar.
         </div>
-      ) : !mailboxStatus?.oauthConfigured ? (
+      ) : !mailboxStatus.oauthConfigured ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
           <h3 className="font-semibold">Conexión pendiente de configuración</h3>
           <p className="mt-2 leading-relaxed">
-            Falta configurar OAuth de Gmail y el cifrado de tokens en Render. No se almacenan contraseñas de correo en esta aplicación.
+            Falta configurar OAuth de Gmail, Firestore o el cifrado de tokens en Render. No se almacenan contraseñas de correo en esta aplicación.
           </p>
         </div>
       ) : !mailboxStatus.connected ? (
@@ -503,12 +400,14 @@ export function InstitutionalMailModule({
               <Mail className="h-5 w-5" />
             </div>
             <div className="min-w-0 flex-1">
-              <h3 className="font-semibold text-slate-900">Conectar correo de {workspaceLabel(workspace)}</h3>
+              <h3 className="font-semibold text-slate-900">
+                Conectar correo de {workspaceLabel(workspace)}
+              </h3>
               <p className="mt-1 text-sm text-slate-600">
-                Autorice <span className="font-medium">{mailboxStatus.mailboxEmail}</span> con Google para habilitar lectura de la bandeja y envío de respuestas.
+                Autorice <span className="font-medium">{mailboxStatus.mailboxEmail}</span> con Google para enviar mensajes y documentos.
               </p>
               <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
-                Google concede permiso de lectura sobre el buzón; la suite muestra solo la bandeja de entrada reciente y no elimina ni marca mensajes como leídos. Conecte únicamente la cuenta institucional destinada a esta área.
+                La Suite solicita permiso únicamente para enviar correos; no leerá ni modificará la bandeja.
               </p>
               <button
                 type="button"
@@ -523,90 +422,25 @@ export function InstitutionalMailModule({
           </div>
         </div>
       ) : (
-        <div className="grid min-h-[520px] grid-cols-1 overflow-hidden rounded-xl border border-slate-200 bg-white lg:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.4fr)]">
-          <div className="border-b border-slate-200 lg:border-b-0 lg:border-r">
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <Inbox className="h-4 w-4 text-slate-500" />
-                Bandeja de entrada
-              </div>
-              <span className="text-xs text-slate-500">{messages.length} recientes</span>
+        <div className="rounded-xl border border-slate-200 bg-white p-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="font-semibold text-slate-900">Cuenta institucional conectada</h3>
+              <p className="mt-1 text-sm text-slate-600">{mailboxStatus.mailboxEmail}</p>
             </div>
-            <div className="max-h-[560px] overflow-y-auto">
-              {messages.length === 0 ? (
-                <p className="p-5 text-sm text-slate-500">No hay mensajes recientes en la bandeja.</p>
-              ) : (
-                messages.map((message) => (
-                  <button
-                    key={message.id}
-                    type="button"
-                    onClick={() => void handleOpenMessage(message.id)}
-                    className={`block w-full border-b border-slate-100 px-4 py-3 text-left transition hover:bg-slate-50 ${
-                      selectedMessage?.id === message.id ? 'bg-red-50/60' : ''
-                    }`}
-                  >
-                    <span className="flex items-center justify-between gap-2">
-                      <span className={`truncate text-sm ${message.unread ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'}`}>
-                        {message.from || '(Remitente no identificado)'}
-                      </span>
-                      {message.unread && <span className="h-2 w-2 shrink-0 rounded-full bg-[#8B0000]" />}
-                    </span>
-                    <span className="mt-1 block truncate text-sm text-slate-800">{message.subject}</span>
-                    <span className="mt-1 block line-clamp-2 text-xs leading-relaxed text-slate-500">
-                      {message.snippet}
-                    </span>
-                    <span className="mt-1 block text-[11px] text-slate-400">{formatDate(message.date)}</span>
-                  </button>
-                ))
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={handleNewMessage}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#8B0000] px-4 py-2 text-sm font-medium text-white hover:bg-[#6E0000]"
+            >
+              <Send className="h-4 w-4" />
+              Redactar correo
+            </button>
           </div>
-
-          <div className="min-w-0">
-            {messageLoading ? (
-              <div className="flex h-full min-h-56 items-center justify-center gap-2 text-sm text-slate-500">
-                <LoaderCircle className="h-4 w-4 animate-spin" />
-                Abriendo mensaje...
-              </div>
-            ) : selectedMessage ? (
-              <article className="flex h-full flex-col">
-                <div className="flex items-start justify-between gap-3 border-b border-slate-100 p-4 sm:p-5">
-                  <div className="min-w-0">
-                    <h3 className="break-words text-lg font-semibold text-slate-900">
-                      {selectedMessage.subject}
-                    </h3>
-                    <p className="mt-2 break-all text-sm text-slate-600">
-                      De: {selectedMessage.from}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500">{formatDate(selectedMessage.date)}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleReply}
-                    className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-[#8B0000] px-3 py-2 text-sm font-medium text-white hover:bg-[#6E0000]"
-                  >
-                    <Reply className="h-4 w-4" />
-                    Responder
-                  </button>
-                </div>
-                <pre className="flex-1 whitespace-pre-wrap break-words p-4 font-sans text-sm leading-6 text-slate-800 sm:p-5">
-                  {selectedMessage.body}
-                </pre>
-              </article>
-            ) : (
-              <div className="flex h-full min-h-56 flex-col items-center justify-center px-6 text-center text-slate-500">
-                <Inbox className="h-8 w-8 text-slate-300" />
-                <p className="mt-3 text-sm">Seleccione un correo para leerlo y responder.</p>
-              </div>
-            )}
-          </div>
+          <p className="mt-4 text-xs text-slate-500">
+            Solo se enviará después de confirmar destinatario, mensaje y documento. Los adjuntos pueden ser PDF, DOCX, XLSX, JPG o PNG de hasta 6 MB.
+          </p>
         </div>
-      )}
-
-      {mailboxStatus?.connected && (
-        <p className="text-xs text-slate-500">
-          Cuenta conectada: {mailboxStatus.mailboxEmail}. La bandeja muestra hasta 25 mensajes recientes; el correo original permanece en Gmail.
-        </p>
       )}
 
       {compose && (
@@ -620,10 +454,10 @@ export function InstitutionalMailModule({
             <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
               <div>
                 <h3 id="mail-compose-title" className="font-semibold text-slate-900">
-                  {compose.mode === 'reply' ? 'Responder correo' : 'Nuevo correo institucional'}
+                  Nuevo correo institucional
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Se enviará desde {mailboxStatus?.mailboxEmail ?? workspaceMailbox(workspace)}
+                  Se enviará desde {mailboxStatus?.mailboxEmail}
                 </p>
               </div>
               <button
@@ -641,42 +475,34 @@ export function InstitutionalMailModule({
                   {error}
                 </div>
               )}
-              {compose.mode === 'reply' ? (
-                <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
-                  Responder a: <span className="font-medium">{compose.replyToLabel}</span>
-                </div>
-              ) : (
-                <div>
-                  <label htmlFor="mail-to" className="mb-1 block text-xs font-medium text-slate-700">
-                    Destinatario
-                  </label>
-                  <input
-                    id="mail-to"
-                    type="email"
-                    required
-                    maxLength={254}
-                    value={compose.to}
-                    onChange={(event) => setCompose({ ...compose, to: event.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#8B0000] focus:outline-none focus:ring-2 focus:ring-[#8B0000]/15"
-                    placeholder="persona@correo.com"
-                  />
-                </div>
-              )}
-              {compose.mode === 'send' && (
-                <div>
-                  <label htmlFor="mail-subject" className="mb-1 block text-xs font-medium text-slate-700">
-                    Asunto
-                  </label>
-                  <input
-                    id="mail-subject"
-                    required
-                    maxLength={180}
-                    value={compose.subject}
-                    onChange={(event) => setCompose({ ...compose, subject: event.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#8B0000] focus:outline-none focus:ring-2 focus:ring-[#8B0000]/15"
-                  />
-                </div>
-              )}
+              <div>
+                <label htmlFor="mail-to" className="mb-1 block text-xs font-medium text-slate-700">
+                  Destinatario
+                </label>
+                <input
+                  id="mail-to"
+                  type="email"
+                  required
+                  maxLength={254}
+                  value={compose.to}
+                  onChange={(event) => setCompose({ ...compose, to: event.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#8B0000] focus:outline-none focus:ring-2 focus:ring-[#8B0000]/15"
+                  placeholder="persona@correo.com"
+                />
+              </div>
+              <div>
+                <label htmlFor="mail-subject" className="mb-1 block text-xs font-medium text-slate-700">
+                  Asunto
+                </label>
+                <input
+                  id="mail-subject"
+                  required
+                  maxLength={180}
+                  value={compose.subject}
+                  onChange={(event) => setCompose({ ...compose, subject: event.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#8B0000] focus:outline-none focus:ring-2 focus:ring-[#8B0000]/15"
+                />
+              </div>
               <div>
                 <label htmlFor="mail-message" className="mb-1 block text-xs font-medium text-slate-700">
                   Mensaje
@@ -710,7 +536,7 @@ export function InstitutionalMailModule({
                   </p>
                 )}
               </div>
-              {!attachment && compose.mode === 'send' && (
+              {!attachment && (
                 <div>
                   <label htmlFor="mail-document" className="mb-1 block text-xs font-medium text-slate-700">
                     Contenido para generar un PDF (opcional)
@@ -745,22 +571,22 @@ export function InstitutionalMailModule({
                   )}
                 </div>
               )}
-              {compose.mode === 'send' &&
-                (attachment || compose.documentContent.trim()) && (
-                  <p className="text-xs text-slate-500">
-                    Al enviar documentación, se enviará una copia a Dirección y al correo institucional del área.
-                  </p>
-                )}
+              {(attachment || compose.documentContent.trim()) && (
+                <p className="text-xs text-slate-500">
+                  Se enviará una copia a Dirección y al correo institucional del área.
+                </p>
+              )}
               <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-600">
                 <input
                   type="checkbox"
                   checked={confirmed}
                   onChange={(event) => setConfirmed(event.target.checked)}
                   className="mt-0.5 rounded border-slate-300 text-[#8B0000] focus:ring-[#8B0000]"
+                  required
                 />
-                Confirmo que revisé el destinatario, el mensaje y el archivo que se enviará.
+                Confirmo que el destinatario, mensaje y archivo están correctos y autorizo el envío desde la cuenta institucional.
               </label>
-              <footer className="flex flex-col-reverse justify-end gap-2 border-t border-slate-100 pt-4 sm:flex-row">
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
                 <button
                   type="button"
                   onClick={() => setCompose(null)}
@@ -771,17 +597,16 @@ export function InstitutionalMailModule({
                 <button
                   type="submit"
                   disabled={busy || !confirmed}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#8B0000] px-4 py-2 text-sm font-medium text-white hover:bg-[#6E0000] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#8B0000] px-4 py-2 text-sm font-medium text-white hover:bg-[#6E0000] disabled:opacity-60"
                 >
                   {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                  {busy ? 'Enviando...' : compose.mode === 'reply' ? 'Enviar respuesta' : 'Enviar correo'}
+                  Enviar
                 </button>
-              </footer>
+              </div>
             </form>
           </section>
         </div>
       )}
-
     </section>
   );
 }

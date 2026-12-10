@@ -111,26 +111,26 @@
       <h2>Correo de Google</h2>
       <p>
         La conexión con Gmail es opcional y requiere que la persona conecte la cuenta institucional
-        y otorgue permiso a Google. Cuando la integración esté habilitada, su propósito será
-        mostrar mensajes recientes del buzón institucional y permitir redactar o responder correos
-        y enviar documentos solicitados por la persona usuaria. Los permisos previstos son
-        <code>gmail.readonly</code> y <code>gmail.send</code>: el primero puede permitir leer
-        mensajes del buzón, no solo los que la interfaz muestra. La Suite no debe conectarse a
-        buzones personales.
+        y otorgue permiso a Google. Su finalidad es enviar mensajes y documentos confirmados por
+        la persona usuaria desde el correo institucional del área. La Suite solicita el permiso
+        <code>gmail.send</code>; no solicita acceso para leer, borrar ni modificar mensajes de la
+        bandeja. Los tokens de renovación se cifran con AES-256-GCM y se guardan en Firestore.
+        La Suite no debe conectarse a buzones personales.
       </p>
       <p>
-        A la fecha de este aviso, la conexión de Gmail no está operativa en la versión publicada.
-        Por tanto, la Suite no puede completar desde este panel la lectura ni el envío de mensajes.
-        Este aviso deberá actualizarse y validarse técnicamente antes de habilitar OAuth. La
-        institución debe confirmar también la finalidad, los destinatarios de copias, la retención
-        y el mecanismo de revocación antes de poner esa función en servicio.
+        Los documentos adjuntos se envían al destinatario que se confirma en el panel y, cuando
+        hay documentación, se copia también a las cuentas institucionales configuradas para
+        Dirección y el área correspondiente. La persona puede revocar el permiso desde su cuenta
+        de Google. La institución debe confirmar esta finalidad, los destinatarios de copias, la
+        retención y el mecanismo de revocación antes de poner la función en servicio.
       </p>
 
       <h2>Finalidades y proveedores</h2>
       <p>
         La información se utiliza para autenticar al personal autorizado, ofrecer las funciones
         administrativas solicitadas, mantener la seguridad y generar respuestas del asistente
-        cuando se utiliza. Firebase presta funciones de autenticación; Render aloja la aplicación;
+        cuando se utiliza. Firebase presta funciones de autenticación y almacenamiento de tokens
+        cifrados; Render aloja la aplicación; Google procesa la autorización y el envío solicitado;
         y Google Gemini procesa las consultas que se envían al asistente. Los servicios externos
         procesan información conforme a sus propios términos y políticas. La Suite no vende datos
         personales ni los utiliza para publicidad.

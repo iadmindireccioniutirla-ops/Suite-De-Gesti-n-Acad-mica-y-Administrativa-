@@ -17,6 +17,7 @@ import { BulletinProceduresModule } from './components/BulletinProceduresModule'
 import { DashboardModule } from './components/DashboardModule';
 import { DocumentsModule } from './components/DocumentsModule';
 import { InstitutionalLogo } from './components/InstitutionalMedia';
+import { InstitutionalMailModule } from './components/InstitutionalMailModule';
 import { LoginScreen } from './components/LoginScreen';
 import { SchedulesModule } from './components/SchedulesModule';
 import {
@@ -145,6 +146,7 @@ const ALL_NAV_ITEMS: Array<{
   { id: 'schedules', label: 'Horarios y Carga', icon: Clock },
   { id: 'bulletin', label: 'Cartelera y Trámites', icon: CalendarDays },
   { id: 'assistant', label: 'Asistente IA', icon: Sparkles },
+  { id: 'mail', label: 'Correo Institucional', icon: Mail },
 ];
 
 const CONTROL_STUDY_NAV_ITEMS: Array<{
@@ -152,7 +154,8 @@ const CONTROL_STUDY_NAV_ITEMS: Array<{
   label: string;
   icon: typeof LayoutDashboard;
 }> = [
-  { id: 'documents', label: 'Correo Institucional', icon: Mail },
+  { id: 'documents', label: 'Documentos Oficiales', icon: FileText },
+  { id: 'mail', label: 'Correo Institucional', icon: Mail },
   { id: 'assistant', label: 'Asistente IA', icon: Sparkles },
 ];
 
@@ -161,7 +164,8 @@ const SECRETARIAT_NAV_ITEMS: Array<{
   label: string;
   icon: typeof LayoutDashboard;
 }> = [
-  { id: 'documents', label: 'Correo y Documentos', icon: Mail },
+  { id: 'documents', label: 'Documentos Oficiales', icon: FileText },
+  { id: 'mail', label: 'Correo Institucional', icon: Mail },
   { id: 'bulletin', label: 'Cartelera y Trámites', icon: CalendarDays },
   { id: 'assistant', label: 'Asistente IA', icon: Sparkles },
 ];
@@ -371,10 +375,21 @@ export default function App() {
     }
   };
 
-  const handleLogout = () => {
-    setSession(null);
-    setInspectedRole('direction');
-    setMobileMenuOpen(false);
+  const handleLogout = async () => {
+    try {
+      const response = await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    } catch (error) {
+      console.error('No se pudo invalidar la cookie de sesión:', error);
+    } finally {
+      setSession(null);
+      setInspectedRole('direction');
+      setMobileMenuOpen(false);
+    }
   };
 
   const handleSwitchAreaAsAdmin = (targetRole: PrimaryRole) => {
@@ -692,6 +707,14 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
 
           {safeActiveModule === 'documents' && (
             <DocumentsModule draft={docDraft} onChangeDraft={setDocDraft} />
+          )}
+
+          {safeActiveModule === 'mail' && (
+            <InstitutionalMailModule
+              workspace={effectiveRole}
+              initialDraft={null}
+              onConsumeDraft={() => undefined}
+            />
           )}
 
           {safeActiveModule === 'schedules' && effectiveRole === 'direction' && (

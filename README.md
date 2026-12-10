@@ -188,38 +188,47 @@ Dirección y Coordinación usan `iadmindireccioniutirla@gmail.com`; Control de E
 `iacontroldeestudioiutirlag@gmail.com`; Secretaría usa
 `iasecretariaiutirlag@gmail.com`.
 
-**Aviso de privacidad:** el permiso OAuth `gmail.readonly` puede leer mensajes
-del buzón completo, aunque la interfaz solo presenta la bandeja de entrada
-reciente. La suite no elimina mensajes ni los marca como leídos. Conecta solo
-las cuentas institucionales dedicadas a estas áreas, no un buzón personal.
+**Alcance Gmail:** la suite solo solicita `gmail.send` para enviar mensajes y
+documentos confirmados. No lee la bandeja ni solicita acceso de lectura. Conecta
+solo las cuentas institucionales dedicadas a estas áreas, no un buzón personal.
 
 Para habilitarlo:
 
 1. En el proyecto de Google Cloud asociado a las cuentas, habilita **Gmail API**
    y configura una pantalla de consentimiento OAuth.
-2. Registra los permisos `openid`, `email`,
-   `https://www.googleapis.com/auth/gmail.readonly` y
+2. Registra los permisos `openid`, `email` y
    `https://www.googleapis.com/auth/gmail.send`. Mientras la aplicación esté en
    pruebas, agrega cada cuenta institucional como usuario de prueba. Google
-   puede exigir verificación de la aplicación y una evaluación de seguridad
-   para publicar el acceso a Gmail; en modo de pruebas los permisos de
-   renovación pueden caducar a los 7 días.
+   puede exigir verificación de OAuth para publicar la aplicación; el permiso
+   de envío evita solicitar el alcance restringido de lectura de Gmail. En el
+   modo de pruebas los permisos de renovación pueden caducar a los 7 días.
 3. Crea un cliente OAuth de tipo **Aplicación web**. Agrega como URI de
    redirección autorizada el valor exacto que configurarás en
    `GMAIL_OAUTH_REDIRECT_URI`, por ejemplo
    `https://<dominio-de-render>/api/mail/oauth/callback`.
 4. Guarda en Render, como secretos, `GMAIL_OAUTH_CLIENT_ID`,
    `GMAIL_OAUTH_CLIENT_SECRET`, `GMAIL_OAUTH_REDIRECT_URI` y
-   `GMAIL_TOKEN_ENCRYPTION_KEY`. Genera esta última localmente con
-   `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`;
-   debe conservarse estable para descifrar las autorizaciones ya guardadas.
+   `GMAIL_TOKEN_ENCRYPTION_KEY`. También configura `AUTH_SESSION_SECRET`
+   (mínimo 32 caracteres) y `FIREBASE_SERVICE_ACCOUNT_JSON`, que deben estar
+   disponibles en el servidor. Usa la cuenta de servicio del mismo proyecto y
+   base de Firestore que la aplicación. Genera las claves localmente, sin
+   publicarlas, por ejemplo:
+   `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`
+   para `GMAIL_TOKEN_ENCRYPTION_KEY`; conserva este valor estable para descifrar
+   las autorizaciones guardadas. Genera otro valor distinto para
+   `AUTH_SESSION_SECRET`.
 5. Verifica los correos de `DIRECTION_MAILBOX_EMAIL`,
    `CONTROL_STUDIES_MAILBOX_EMAIL` y `SECRETARIAT_MAILBOX_EMAIL` en Render.
    Inicia sesión en cada área, abre **Correo Institucional**, pulsa **Conectar
-   con Google** y autoriza exactamente la cuenta que aparece en pantalla.
+   con Google** y autoriza exactamente la cuenta que aparece en pantalla. Si
+   esa aplicación OAuth ya recibió permisos de Gmail más amplios durante pruebas,
+   revoca el acceso previo en la cuenta Google antes de volver a autorizarla.
 
 Los tokens de renovación OAuth se cifran con AES-256-GCM antes de guardarse en
-Firestore; las claves OAuth y de cifrado no se entregan al navegador ni se
-guardan en el repositorio. La bandeja solo consulta mensajes: no los elimina ni
-los marca como leídos. No despliegues ni uses correspondencia real hasta
-completar la verificación de Google y la configuración de secretos en Render.
+Firestore; las claves OAuth, de sesión y de cifrado no se entregan al navegador
+ni se guardan en el repositorio. Los permisos y cuotas de Google pueden cambiar;
+la API no suele tener cargo por uso dentro de sus cuotas, pero verifica los
+requisitos actuales de publicación de OAuth. Cierra y vuelve a iniciar sesión
+después del despliegue para recibir la cookie segura que protege estas rutas.
+No uses correspondencia real hasta que la institución apruebe el aviso de
+privacidad y se complete la configuración y prueba de OAuth.

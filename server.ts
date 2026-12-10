@@ -6,6 +6,23 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 import {
+  completeMailAuthorization,
+  createMailAuthorizationUrl,
+  getMailboxEmail,
+  isAuthorizedForMailWorkspace,
+  isMailIntegrationConfigured,
+  isMailboxConnected,
+  mailCallbackUrl,
+  parseMailWorkspace,
+  sendInstitutionalMail,
+} from './server/institutionalMail';
+import {
+  clearAuthenticatedSession,
+  getAuthenticatedEmail,
+  getSessionSecret,
+  setAuthenticatedSession,
+} from './server/session';
+import {
   CONTROL_STUDY_SYSTEM_INSTRUCTION,
   SYSTEM_INSTRUCTION,
 } from './src/data/assistantSystemInstruction';
@@ -100,7 +117,10 @@ async function startServer() {
   const app = express();
   const port = Number(process.env.PORT) || 3000;
 
-  app.use(express.json({ limit: '1mb' }));
+  app.use((req: Request, res: Response, next) => {
+    const limit = req.path === '/api/mail/send' ? '9mb' : '1mb';
+    express.json({ limit })(req, res, next);
+  });
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true, service: 'iutirla-suite-api' });
@@ -165,6 +185,13 @@ async function startServer() {
         return;
       }
 
+      if (!setAuthenticatedSession(res, email)) {
+        res.status(503).json({
+          error: 'Falta configurar AUTH_SESSION_SECRET (mínimo 32 caracteres) en el servidor.',
+        });
+        return;
+      }
+
       res.json({
         authenticated: true,
         email,
@@ -195,6 +222,12 @@ async function startServer() {
 
       if (adminPassword && email === adminEmail && password === adminPassword) {
         const roles = resolveRolesForEmail(adminEmail) ?? ['direction'];
+        if (!setAuthenticatedSession(res, adminEmail)) {
+          res.status(503).json({
+            error: 'Falta configurar AUTH_SESSION_SECRET (mínimo 32 caracteres) en el servidor.',
+          });
+          return;
+        }
         res.json({
           authenticated: true,
           email: adminEmail,
@@ -245,6 +278,13 @@ async function startServer() {
         return;
       }
 
+      if (!setAuthenticatedSession(res, resolvedEmail)) {
+        res.status(503).json({
+          error: 'Falta configurar AUTH_SESSION_SECRET (mínimo 32 caracteres) en el servidor.',
+        });
+        return;
+      }
+
       res.json({
         authenticated: true,
         email: resolvedEmail,
@@ -254,6 +294,171 @@ async function startServer() {
     } catch (err) {
       console.error('[auth/login] Error:', err);
       res.status(500).json({ error: 'Error interno al procesar el inicio de sesión.' });
+    }
+  });
+
+  app.post('/api/auth/logout', (_req: Request, res: Response) => {
+    clearAuthenticatedSession(res);
+    res.json({ ok: true });
+  });
+
+  const requireMailSession = (req: Request, res: Response) => {
+    if (!getSessionSecret()) {
+      res.status(503).json({
+        error: 'Falta configurar AUTH_SESSION_SECRET (mínimo 32 caracteres) en el servidor.',
+      });
+      return null;
+    }
+    const email = getAuthenticatedEmail(req);
+    if (!email) {
+      res.status(401).json({ error: 'Inicie sesión nuevamente para usar el correo institucional.' });
+      return null;
+    }
+    const roles = resolveRolesForEmail(email);
+    if (!roles?.length) {
+      res.status(403).json({ error: 'Esta cuenta no tiene un rol institucional autorizado.' });
+      return null;
+    }
+    return { email, roles };
+  };
+
+  app.get('/api/mail/status', async (req: Request, res: Response) => {
+    const session = requireMailSession(req, res);
+    if (!session) return;
+    const workspace = parseMailWorkspace(req.query.workspace);
+    if (!workspace) {
+      res.status(400).json({ error: 'Área de correo no válida.' });
+      return;
+    }
+    if (!isAuthorizedForMailWorkspace(session.email, workspace, session.roles)) {
+      res.status(403).json({ error: 'No tiene permiso para acceder al correo de esta área.' });
+      return;
+    }
+
+    const oauthConfigured = isMailIntegrationConfigured();
+    try {
+      const connected = oauthConfigured ? await isMailboxConnected(workspace) : false;
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        oauthConfigured,
+        connected,
+        mailboxEmail: getMailboxEmail(workspace),
+      });
+    } catch (err) {
+      console.error('[mail/status] Error:', err);
+      res.status(503).json({
+        error: 'No se pudo consultar la conexión. Verifique la configuración de Firestore en el servidor.',
+      });
+    }
+  });
+
+  app.get('/api/mail/connect', (req: Request, res: Response) => {
+    const session = requireMailSession(req, res);
+    if (!session) return;
+    const workspace = parseMailWorkspace(req.query.workspace);
+    if (!workspace) {
+      res.status(400).json({ error: 'Área de correo no válida.' });
+      return;
+    }
+    if (!isAuthorizedForMailWorkspace(session.email, workspace, session.roles)) {
+      res.status(403).json({ error: 'No tiene permiso para conectar el correo de esta área.' });
+      return;
+    }
+    if (!isMailIntegrationConfigured()) {
+      res.status(503).json({
+        error: 'Falta configurar OAuth de Gmail, Firestore o el cifrado de tokens en Render.',
+      });
+      return;
+    }
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        authorizationUrl: createMailAuthorizationUrl(workspace, session.email),
+      });
+    } catch (err) {
+      console.error('[mail/connect] Error:', err);
+      res.status(503).json({ error: 'No se pudo preparar la autorización de Google.' });
+    }
+  });
+
+  app.get('/api/mail/oauth/callback', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const sessionEmail = getAuthenticatedEmail(req);
+    if (!getSessionSecret() || !sessionEmail) {
+      res.redirect('/?mailStatus=not_authorized');
+      return;
+    }
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const providerError = typeof req.query.error === 'string' ? req.query.error : undefined;
+    try {
+      const result = await completeMailAuthorization(
+        code,
+        state,
+        sessionEmail,
+        providerError,
+        resolveRolesForEmail(sessionEmail) ?? [],
+      );
+      res.redirect(mailCallbackUrl(result.status, result.workspace));
+    } catch (err) {
+      console.error('[mail/oauth/callback] Error:', err);
+      res.redirect(mailCallbackUrl('connection_error', 'direction'));
+    }
+  });
+
+  app.post('/api/mail/send', async (req: Request, res: Response) => {
+    const session = requireMailSession(req, res);
+    if (!session) return;
+    const workspace = parseMailWorkspace(req.body?.workspace);
+    if (!workspace) {
+      res.status(400).json({ error: 'Área de correo no válida.' });
+      return;
+    }
+    if (!isAuthorizedForMailWorkspace(session.email, workspace, session.roles)) {
+      res.status(403).json({ error: 'No tiene permiso para enviar desde el correo de esta área.' });
+      return;
+    }
+    if (!isMailIntegrationConfigured()) {
+      res.status(503).json({
+        error: 'Falta configurar OAuth de Gmail, Firestore o el cifrado de tokens en Render.',
+      });
+      return;
+    }
+
+    try {
+      const messageId = await sendInstitutionalMail(
+        workspace,
+        req.body,
+      );
+      res.json({ ok: true, messageId });
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      const clientErrors: Record<string, string> = {
+        INVALID_MAIL_RECIPIENT: 'Ingrese un correo destinatario válido.',
+        INVALID_MAIL_SUBJECT: 'El asunto es obligatorio y no puede contener saltos de línea.',
+        INVALID_MAIL_MESSAGE: 'El mensaje es obligatorio y no puede superar 3.000 caracteres.',
+        INVALID_MAIL_ATTACHMENT: 'El archivo adjunto no es válido o supera los 6 MB permitidos.',
+        INVALID_MAIL_DOCUMENT: 'Revise el título y el contenido del documento PDF.',
+        MAILBOX_NOT_CONNECTED: 'Conecte primero la cuenta institucional con Google.',
+        MAILBOX_REAUTHORIZATION_REQUIRED:
+          'La autorización de Google venció o fue revocada. Vuelva a conectar la cuenta.',
+        GMAIL_SEND_FAILED: 'Gmail no pudo enviar el mensaje. Verifique la cuenta y sus cuotas.',
+      };
+      if (clientErrors[code]) {
+        const statusCode = code.startsWith('INVALID_')
+          ? 400
+          : code === 'MAILBOX_NOT_CONNECTED' ||
+              code === 'MAILBOX_REAUTHORIZATION_REQUIRED'
+            ? 409
+            : 502;
+        res.status(statusCode).json({ error: clientErrors[code] });
+        return;
+      }
+      console.error('[mail/send] Error:', err);
+      res.status(503).json({
+        error: 'No se pudo completar el envío. Verifique la conexión de Gmail e inténtelo de nuevo.',
+      });
     }
   });
 
