@@ -1140,14 +1140,13 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
 
           {isSecretariatSharedRole &&
             secretariatSyncStatus === 'ready' &&
-            !secretariatSyncError && (
+            !secretariatSyncError &&
+            secretariatSavePending && (
               <p
                 role="status"
                 className="mb-5 text-xs text-slate-500"
               >
-                {secretariatSavePending
-                  ? 'Guardando cambios compartidos de Secretaría en Firebase...'
-                  : 'Espacio compartido de Secretaría sincronizado con Firebase.'}
+                Guardando cambios compartidos de Secretaría en Firebase...
               </p>
             )}
 
