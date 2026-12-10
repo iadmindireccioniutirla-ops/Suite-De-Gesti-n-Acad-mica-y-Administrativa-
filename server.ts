@@ -106,6 +106,10 @@ async function startServer() {
     res.json({ ok: true, service: 'iutirla-suite-api' });
   });
 
+  app.get('/privacy', (_req: Request, res: Response) => {
+    res.sendFile(path.resolve(__dirname, 'public', 'privacy.html'));
+  });
+
   app.post('/api/auth/firebase', async (req: Request, res: Response) => {
     try {
       const idToken =
