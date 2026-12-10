@@ -115,14 +115,19 @@ export interface ChatMessage {
 export type WorkspaceRole =
   | 'direccion'
   | 'coordinacion'
+  | 'control-studies'
   | 'control_estudios'
   | 'secretaria'
-  | 'admin';
+  | 'admin'
+  | string;
 
 export interface MailComposeDraft {
   to: string;
   cc?: string;
   subject: string;
   body: string;
+  message?: string;
+  documentTitle?: string;
+  documentContent?: string;
   attachmentName?: string;
 }
