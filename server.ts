@@ -13,6 +13,8 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+type WorkspaceRole = 'direction' | 'coordination' | 'control-studies' | 'secretariat';
+
 interface ChatMessageInput {
   role: 'user' | 'model';
   text: string;
@@ -23,6 +25,60 @@ interface ChatRequestBody {
   history?: unknown;
   workspaceContext?: unknown;
   assistantArea?: unknown;
+}
+
+function parseEmailList(raw?: string): string[] {
+  return (raw ?? '')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function resolveRolesForEmail(email: string): WorkspaceRole[] | null {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return null;
+
+  const roles = new Set<WorkspaceRole>();
+
+  const controlEmails = parseEmailList(
+    process.env.CONTROL_STUDIES_EMAILS ||
+      process.env.CONTROL_STUDIES_MAILBOX_EMAIL ||
+      'iacontroldestudioiutirlag@gmail.com',
+  );
+  if (controlEmails.includes(normalized)) {
+    roles.add('control-studies');
+  }
+
+  const directionEmails = parseEmailList(
+    [
+      process.env.ADMIN_EMAIL,
+      process.env.DIRECTION_COORDINATION_EMAILS,
+      process.env.DIRECTION_MAILBOX_EMAIL,
+      'iadmindireccioniutirla@gmail.com',
+    ]
+      .filter(Boolean)
+      .join(','),
+  );
+  if (directionEmails.includes(normalized)) {
+    roles.add('direction');
+  }
+
+  const secretariatEmails = parseEmailList(
+    process.env.SECRETARIAT_EMAILS || process.env.SECRETARIAT_MAILBOX_EMAIL || '',
+  );
+  if (secretariatEmails.includes(normalized)) {
+    roles.add('secretariat');
+  }
+
+  return roles.size > 0 ? Array.from(roles) : null;
+}
+
+function getFirebaseWebApiKey(): string {
+  return (
+    process.env.FIREBASE_API_KEY ||
+    process.env.VITE_FIREBASE_API_KEY ||
+    ''
+  ).trim();
 }
 
 function getGeminiClient(): GoogleGenAI {
@@ -48,6 +104,153 @@ async function startServer() {
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true, service: 'iutirla-suite-api' });
+  });
+
+  app.post('/api/auth/firebase', async (req: Request, res: Response) => {
+    try {
+      const idToken =
+        typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+
+      if (!idToken) {
+        res.status(400).json({ error: 'Token de Firebase faltante.' });
+        return;
+      }
+
+      const apiKey = getFirebaseWebApiKey();
+      if (!apiKey) {
+        res.status(503).json({
+          error: 'Falta configurar FIREBASE_API_KEY o VITE_FIREBASE_API_KEY en el servidor.',
+        });
+        return;
+      }
+
+      const lookupRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        },
+      );
+
+      const lookupData = (await lookupRes.json()) as {
+        error?: { message?: string };
+        users?: Array<{ email?: string; disabled?: boolean }>;
+      };
+
+      if (!lookupRes.ok || !Array.isArray(lookupData.users) || lookupData.users.length === 0) {
+        res.status(401).json({
+          error: lookupData.error?.message || 'Token de Firebase inválido o expirado.',
+        });
+        return;
+      }
+
+      const user = lookupData.users[0];
+      if (user.disabled) {
+        res.status(403).json({ error: 'Esta cuenta está deshabilitada.' });
+        return;
+      }
+
+      const email = typeof user.email === 'string' ? user.email.trim().toLowerCase() : '';
+      const roles = email ? resolveRolesForEmail(email) : null;
+
+      if (!roles || roles.length === 0) {
+        res.status(403).json({
+          error: 'Esta cuenta no tiene un rol institucional autorizado en la Suite.',
+        });
+        return;
+      }
+
+      res.json({
+        authenticated: true,
+        email,
+        expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+        roles,
+      });
+    } catch (err) {
+      console.error('[auth/firebase] Error:', err);
+      res.status(500).json({ error: 'Error interno al validar la sesión con Firebase.' });
+    }
+  });
+
+  app.post('/api/auth/login', async (req: Request, res: Response) => {
+    try {
+      const email =
+        typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+      if (!email || !password) {
+        res.status(400).json({ error: 'Debe ingresar correo y contraseña.' });
+        return;
+      }
+
+      const adminEmail = (process.env.ADMIN_EMAIL || 'iadmindireccioniutirla@gmail.com')
+        .trim()
+        .toLowerCase();
+      const adminPassword = process.env.ADMIN_PASSWORD || '';
+
+      if (adminPassword && email === adminEmail && password === adminPassword) {
+        const roles = resolveRolesForEmail(adminEmail) ?? ['direction'];
+        res.json({
+          authenticated: true,
+          email: adminEmail,
+          expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+          roles,
+        });
+        return;
+      }
+
+      const apiKey = getFirebaseWebApiKey();
+      if (!apiKey) {
+        res.status(503).json({
+          error: 'Falta configurar FIREBASE_API_KEY o VITE_FIREBASE_API_KEY en el servidor.',
+        });
+        return;
+      }
+
+      const signInRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email,
+            password,
+            returnSecureToken: true,
+          }),
+        },
+      );
+
+      const signInData = (await signInRes.json()) as {
+        error?: { message?: string };
+        email?: string;
+      };
+
+      if (!signInRes.ok) {
+        res.status(401).json({ error: 'Correo o contraseña incorrectos.' });
+        return;
+      }
+
+      const resolvedEmail = (signInData.email || email).trim().toLowerCase();
+      const roles = resolveRolesForEmail(resolvedEmail);
+
+      if (!roles || roles.length === 0) {
+        res.status(403).json({
+          error: 'Esta cuenta no tiene un rol institucional autorizado en la Suite.',
+        });
+        return;
+      }
+
+      res.json({
+        authenticated: true,
+        email: resolvedEmail,
+        expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+        roles,
+      });
+    } catch (err) {
+      console.error('[auth/login] Error:', err);
+      res.status(500).json({ error: 'Error interno al procesar el inicio de sesión.' });
+    }
   });
 
   app.post('/api/assistant/chat', async (req: Request, res: Response) => {
