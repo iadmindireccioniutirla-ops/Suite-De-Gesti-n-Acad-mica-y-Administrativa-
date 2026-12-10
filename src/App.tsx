@@ -667,28 +667,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             />
           )}
 
-          {activeModule === 'control-study' && (
-            <ControlStudyModule
-              onOpenAssistantWithPrompt={(promptText) => {
-                setAssistantArea('control_estudios');
-                setActiveModule('assistant');
-                if (promptText && promptText.trim()) {
-                  setChatMessages((prev) => [
-                    ...prev,
-                    {
-                      id: `usr-${Date.now()}`,
-                      role: 'user',
-                      text: promptText.trim(),
-                      timestamp: new Date().toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      }),
-                    },
-                  ]);
-                }
-              }}
-            />
-          )}
+          {activeModule === 'control-study' && <ControlStudyModule />}
         </main>
       </div>
     </div>
