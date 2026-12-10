@@ -5,20 +5,24 @@ import {
   Copy,
   FileOutput,
   Loader2,
+  RotateCcw,
   Send,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import type { ChatMessage, DocumentType, OfficialDocumentDraft } from '../types/academic';
+import type { AssistantArea } from '../types/academic';
 
 interface AssistantModuleProps {
   messages: ChatMessage[];
   workspaceContext: string;
+  assistantArea: AssistantArea;
+  onChangeAssistantArea: (area: AssistantArea) => void;
   onUpdateMessages: (next: ChatMessage[]) => void;
-  onSendDraftToMail: (draft: Partial<OfficialDocumentDraft>) => void;
+  onSendDraftToDocuments: (draft: Partial<OfficialDocumentDraft>) => void;
 }
 
-const QUICK_OPERATIONAL_PROMPTS = [
+const DIRECTION_PROMPTS = [
   {
     index: '1',
     title: 'Redacción de Documentos Oficiales',
@@ -46,6 +50,44 @@ const QUICK_OPERATIONAL_PROMPTS = [
     subtitle: 'Balances ejecutivos ante Consejo Académico',
     prompt:
       '4. Estructura un borrador de Informe de Gestión Trimestral para la Extensión Puerto Ordaz incorporando los indicadores actuales del sistema y marcadores [EJEMPLO] para cifras no registradas.',
+  },
+];
+
+const CONTROL_STUDY_PROMPTS = [
+  {
+    index: '1',
+    title: 'Horario e ingreso oficial',
+    subtitle: 'Ingreso 07:30 AM · Informática, Segundo Trimestre',
+    prompt:
+      'Consulta el horario de Informática del Segundo Trimestre y la hora oficial de ingreso. Limítate a los bloques y materias registrados; si falta un dato, indícalo claramente.',
+  },
+  {
+    index: '2',
+    title: 'Pagos e instrucciones SAA',
+    subtitle: 'Comprobante máximo 6 MB · estado del registro local',
+    prompt:
+      'Explica el procedimiento de pagos/SAA y los límites para comprobantes. Aclara que un registro hecho en esta Suite queda localmente guardado, no se envía al SAA ni se verifica automáticamente.',
+  },
+  {
+    index: '3',
+    title: 'Mora y materias pendientes',
+    subtitle: 'Plazo de 15 días cuando aplique · Atención al Cliente',
+    prompt:
+      'Orienta sobre mora y materias pendientes usando únicamente las fechas y reglas confirmadas. Si falta información para determinar el plazo, solicítala; si el plazo está vencido, deriva a Atención al Cliente.',
+  },
+  {
+    index: '4',
+    title: 'Asistencia, permisos y ayuda',
+    subtitle: 'No inventar requisitos ni normativa no confirmada',
+    prompt:
+      'Orienta sobre asistencia o permisos. Distingue las reglas confirmadas de las no disponibles; no inventes requisitos ni consecuencias y marca lo no confirmado como [DATO PENDIENTE DE CONFIRMAR].',
+  },
+  {
+    index: '5',
+    title: 'Redacción institucional',
+    subtitle: 'Borradores formales con marcadores para datos faltantes',
+    prompt:
+      'Redacta un borrador de correo institucional formal para Control de Estudios. Usa marcadores como [FECHA], [NOMBRE], [ASUNTO] y [DATO PENDIENTE DE CONFIRMAR] donde falten datos. No afirmes que fue enviado.',
   },
 ];
 
@@ -290,12 +332,13 @@ function parseDraftFromReply(text: string): Partial<OfficialDocumentDraft> {
 export function AssistantModule({
   messages,
   workspaceContext,
+  assistantArea,
+  onChangeAssistantArea,
   onUpdateMessages,
-  onSendDraftToMail,
+  onSendDraftToDocuments,
 }: AssistantModuleProps) {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [isSlowRequest, setIsSlowRequest] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -303,7 +346,22 @@ export function AssistantModule({
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
 
-  const sendMessage = async (promptText: string) => {
+  const buildValidHistory = (sourceMessages: ChatMessage[]) => {
+    const clean = sourceMessages.filter((m) => !m.error);
+    const paired: Array<{ role: 'user' | 'model'; text: string }> = [];
+    for (let i = 0; i < clean.length; i += 1) {
+      const current = clean[i];
+      const next = clean[i + 1];
+      if (current.role === 'user' && next && next.role === 'model') {
+        paired.push({ role: 'user', text: current.text });
+        paired.push({ role: 'model', text: next.text });
+        i += 1;
+      }
+    }
+    return paired.slice(-12);
+  };
+
+  const sendMessage = async (promptText: string, baseMessages?: ChatMessage[]) => {
     const trimmed = promptText.trim();
     if (!trimmed || isLoading) return;
 
@@ -312,6 +370,12 @@ export function AssistantModule({
       minute: '2-digit',
     }).format(new Date());
 
+    const activeBase = baseMessages ?? messages;
+    const isRetryOnSameUser =
+      baseMessages !== undefined &&
+      activeBase.length > 0 &&
+      activeBase[activeBase.length - 1].role === 'user';
+
     const userMsg: ChatMessage = {
       id: `msg-${Date.now()}-u`,
       role: 'user',
@@ -319,60 +383,52 @@ export function AssistantModule({
       timestamp: nowLabel,
     };
 
-    const nextHistory = [...messages, userMsg];
+    const nextHistory = isRetryOnSameUser ? activeBase : [...activeBase, userMsg];
     onUpdateMessages(nextHistory);
-    setInput('');
+    if (!baseMessages) setInput('');
     setIsLoading(true);
-    setIsSlowRequest(false);
-    const slowRequestTimer = window.setTimeout(() => setIsSlowRequest(true), 12000);
 
     try {
-      const historyPayload = messages
-        .filter((m) => !m.error)
-        .map((m) => ({ role: m.role, text: m.text }));
+      const historyPayload = buildValidHistory(
+        isRetryOnSameUser ? activeBase.slice(0, -1) : activeBase,
+      );
 
-      const requestBody = JSON.stringify({
-        message: trimmed,
-        history: historyPayload,
-        workspaceContext,
-      });
-      const sendRequest = () =>
-        fetch('/api/assistant/chat', {
+      let res: Response | null = null;
+      let data: { reply?: string; error?: string } = {};
+
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        res = await fetch('/api/assistant/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: requestBody,
+          body: JSON.stringify({
+            message: trimmed,
+            history: historyPayload,
+            workspaceContext,
+            assistantArea,
+          }),
         });
 
-      let res = await sendRequest();
-      const responseText = await res.text();
-      let data: { reply?: string; error?: string };
-      try {
-        data = JSON.parse(responseText) as { reply?: string; error?: string };
-      } catch {
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 2000));
-        res = await sendRequest();
-        try {
-          data = JSON.parse(await res.text()) as { reply?: string; error?: string };
-        } catch {
-          const errMsg: ChatMessage = {
-            id: `msg-${Date.now()}-err`,
-            role: 'model',
-            text: 'Render está iniciando el servicio y devolvió una pantalla temporal. Espere hasta un minuto y vuelva a enviar la consulta.',
-            timestamp: nowLabel,
-            error: true,
-          };
-          onUpdateMessages([...nextHistory, errMsg]);
-          return;
+        data = (await res.json()) as { reply?: string; error?: string };
+
+        if (res.ok && data.reply) {
+          break;
         }
+
+        if (res.status === 503 && attempt === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1800));
+          continue;
+        }
+
+        break;
       }
 
-      if (!res.ok || !data.reply) {
+      if (!res || !res.ok || !data.reply) {
         const errMsg: ChatMessage = {
           id: `msg-${Date.now()}-err`,
           role: 'model',
           text:
             data.error ||
-            'No fue posible obtener respuesta del proveedor de IA en este momento.',
+            'No fue posible obtener respuesta del servicio Gemini en este momento.',
           timestamp: nowLabel,
           error: true,
         };
@@ -391,16 +447,23 @@ export function AssistantModule({
       const errMsg: ChatMessage = {
         id: `msg-${Date.now()}-net`,
         role: 'model',
-        text: 'No se pudo conectar con el servidor. En el plan gratuito de Render puede tardar hasta un minuto en despertar; espere y vuelva a enviar la consulta.',
+        text: 'Error de conexión con el servidor de la aplicación. Verifique que el servicio esté activo e intente nuevamente.',
         timestamp: nowLabel,
         error: true,
       };
       onUpdateMessages([...nextHistory, errMsg]);
     } finally {
-      window.clearTimeout(slowRequestTimer);
-      setIsSlowRequest(false);
       setIsLoading(false);
     }
+  };
+
+  const handleRetryFromError = (errorIndex: number) => {
+    const prevUserMsg = [...messages.slice(0, errorIndex)]
+      .reverse()
+      .find((m) => m.role === 'user');
+    if (!prevUserMsg) return;
+    const withoutError = messages.slice(0, errorIndex);
+    void sendMessage(prevUserMsg.text, withoutError);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -418,48 +481,65 @@ export function AssistantModule({
     }
   };
 
+  const isControlStudy = assistantArea === 'control_estudios';
+  const quickPrompts = isControlStudy ? CONTROL_STUDY_PROMPTS : DIRECTION_PROMPTS;
+  const assistantTitle = isControlStudy
+    ? 'Asistente IA de Control de Estudios (Gemini)'
+    : 'Asistente IA de Dirección (Gemini)';
+
   return (
     <div className="space-y-5">
       {/* Encabezado */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div className="space-y-1">
           <p className="text-xs font-medium text-[#8B0000]">
-            Protocolo ia-admin-direccion-iutirla · Cero Alucinaciones
+            {isControlStudy
+              ? 'Control de Estudios · Cero Alucinaciones'
+              : 'Protocolo ia-admin-direccion-iutirla · Cero Alucinaciones'}
           </p>
           <h2 className="text-2xl font-bold tracking-tight text-slate-900">
-            Asistente IA de Dirección
+            {assistantTitle}
           </h2>
           <p className="text-sm text-slate-600 max-w-2xl">
-            Redacción institucional asistida, planificación de carga y orientación normativa con
-            apego estricto a datos provistos. Envíe cualquier borrador directo al Generador de
-            Documentos.
+            {isControlStudy
+              ? 'Horarios, pagos/SAA, avales, mora, asistencia y redacción institucional con reglas explícitas y datos confirmados.'
+              : 'Redacción institucional asistida, planificación de carga y orientación normativa con apego estricto a datos provistos. Envíe cualquier borrador directo al Generador de Documentos.'}
           </p>
         </div>
 
-        {messages.length > 0 && (
-          <button
-            type="button"
-            onClick={() => onUpdateMessages([])}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap self-start lg:self-auto"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Nueva sesión
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+          <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+            Área de respuesta
+            <select
+              value={assistantArea}
+              onChange={(event) => onChangeAssistantArea(event.target.value as AssistantArea)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#8B0000] focus:outline-none"
+              aria-label="Seleccionar área de respuesta del asistente"
+            >
+              <option value="direccion">Dirección / Administración</option>
+              <option value="control_estudios">Control de Estudios</option>
+            </select>
+          </label>
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onUpdateMessages([])}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Nueva sesión
+            </button>
+          )}
+        </div>
       </div>
+      <p className="-mt-3 text-[11px] text-slate-500">
+        El área selecciona el contexto de respuesta; no sustituye la autenticación ni concede permisos de acceso.
+      </p>
 
-      <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950">
-        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-        <p>
-          No incluya nombres, cédulas, calificaciones, expedientes ni otros datos personales o
-          confidenciales. Las consultas se envían al proveedor de IA configurado por la institución.
-        </p>
-      </div>
-
-      {/* Menú Numérico Operativo 1 al 4 */}
+      {/* Menú operativo según el área seleccionada */}
       <section aria-label="Menú operativo rápido del asistente">
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-          {QUICK_OPERATIONAL_PROMPTS.map((item) => (
+          {quickPrompts.map((item) => (
             <button
               key={item.index}
               type="button"
@@ -486,20 +566,26 @@ export function AssistantModule({
                 <Sparkles className="w-5 h-5" />
               </div>
               <h3 className="text-base font-semibold text-slate-900">
-                Asistente Directivo — Extensión Puerto Ordaz
+                {isControlStudy
+                  ? 'Asistente de Control de Estudios — Extensión Puerto Ordaz'
+                  : 'Asistente Directivo — Extensión Puerto Ordaz'}
               </h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Seleccione una de las cuatro opciones operativas superiores o escriba su
-                requerimiento (memorando, circular, cronograma, trámite de egreso o acta
-                confidencial). Todo dato oficial no provisto se indicará con{' '}
+                {isControlStudy
+                  ? 'Seleccione una opción para consultar horario, pagos/SAA, mora, asistencia o redacción institucional. Los datos no confirmados se marcarán claramente.'
+                  : 'Seleccione una de las cuatro opciones operativas superiores o escriba su requerimiento (memorando, circular, cronograma, trámite de egreso o acta confidencial). Todo dato oficial no provisto se indicará con '}
+                {!isControlStudy && (
+                  <>
                 <span className="font-mono bg-amber-50 text-amber-900 px-1 rounded">
                   [EJEMPLO]
                 </span>
-                .
+                    .
+                  </>
+                )}
               </p>
             </div>
           ) : (
-            messages.map((msg) => (
+            messages.map((msg, msgIndex) => (
               <div
                 key={msg.id}
                 className={`flex flex-col ${
@@ -543,9 +629,22 @@ export function AssistantModule({
                   {msg.role === 'user' ? (
                     <p className="text-sm leading-relaxed whitespace-pre-wrap">{msg.text}</p>
                   ) : msg.error ? (
-                    <div className="flex items-start gap-2 text-xs text-[#DC2626] leading-relaxed">
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{msg.text}</span>
+                    <div className="space-y-2.5">
+                      <div className="flex items-start gap-2 text-xs text-[#DC2626] leading-relaxed">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{msg.text}</span>
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={isLoading}
+                          onClick={() => handleRetryFromError(msgIndex)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#8B0000] bg-white border border-[#8B0000]/30 rounded-md hover:bg-red-50 transition-colors disabled:opacity-50"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Reintentar
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <>
@@ -570,11 +669,11 @@ export function AssistantModule({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onSendDraftToMail(parseDraftFromReply(msg.text))}
+                          onClick={() => onSendDraftToDocuments(parseDraftFromReply(msg.text))}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#8B0000] rounded-md hover:bg-[#6E0000] transition-colors"
                         >
                           <FileOutput className="w-3.5 h-3.5" />
-                          Enviar borrador por correo
+                          Enviar borrador a Documentos Oficiales
                         </button>
                       </div>
                     </>
@@ -588,11 +687,7 @@ export function AssistantModule({
             <div className="flex items-start">
               <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 flex items-center gap-2.5 text-xs text-slate-600">
                 <Loader2 className="w-4 h-4 animate-spin text-[#8B0000]" />
-                <span>
-                  {isSlowRequest
-                    ? 'El servicio gratuito de Render puede estar despertando. La primera respuesta puede tardar hasta un minuto...'
-                    : 'Redactando respuesta conforme al protocolo institucional...'}
-                </span>
+                <span>Redactando respuesta conforme al protocolo institucional...</span>
               </div>
             </div>
           )}
