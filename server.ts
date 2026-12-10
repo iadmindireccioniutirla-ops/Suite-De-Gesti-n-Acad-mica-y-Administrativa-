@@ -318,7 +318,7 @@ async function startServer() {
         },
       ];
 
-      const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+      const modelsToTry = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'] as const;
       let responseText: string | undefined;
       let primaryError: unknown = null;
 
