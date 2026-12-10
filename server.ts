@@ -48,6 +48,11 @@ import {
   parseSharedSecretariatWorkspace,
   saveSharedSecretariatWorkspace,
 } from './server/secretariatWorkspace';
+import {
+  generateWithCloudflare,
+  getAssistantProvider,
+  getCloudflareCredentials,
+} from './server/assistantProvider';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -801,69 +806,79 @@ async function startServer() {
       };
       const systemInstruction = systemInstructionByArea[assistantArea];
 
-      const ai = getGeminiClient();
-
-      const contents = [
-        ...sanitizedHistory.map((item) => ({
-          role: item.role,
-          parts: [{ text: item.text }],
-        })),
-        {
-          role: 'user' as const,
-          parts: [
-            {
-              text: workspaceContext
-                ? `Contexto operativo actual del sistema:\n${workspaceContext}\n\nSolicitud del usuario:\n${rawMessage}`
-                : rawMessage,
-            },
-          ],
-        },
-      ];
-
-      const modelsToTry = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'] as const;
+      const currentRequest = workspaceContext
+        ? `Contexto operativo actual del sistema:\n${workspaceContext}\n\nSolicitud del usuario:\n${rawMessage}`
+        : rawMessage;
+      const provider = getAssistantProvider();
       let responseText: string | undefined;
-      let primaryError: unknown = null;
 
-      for (const modelName of modelsToTry) {
-        try {
-          const response = await ai.models.generateContent({
-            model: modelName,
-            contents,
-            config: {
-              systemInstruction,
-            },
-          });
-          responseText = response.text?.trim();
-          if (responseText) break;
-        } catch (err: unknown) {
-          if (!primaryError) {
-            primaryError = err;
+      if (provider === 'cloudflare') {
+        const { accountId, apiToken } = getCloudflareCredentials();
+        responseText = await generateWithCloudflare(
+          accountId,
+          apiToken,
+          systemInstruction,
+          sanitizedHistory,
+          currentRequest,
+        );
+      } else {
+        const ai = getGeminiClient();
+        const contents = [
+          ...sanitizedHistory.map((item) => ({
+            role: item.role,
+            parts: [{ text: item.text }],
+          })),
+          {
+            role: 'user' as const,
+            parts: [{ text: currentRequest }],
+          },
+        ];
+
+        const modelsToTry = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'] as const;
+        let primaryError: unknown = null;
+
+        for (const modelName of modelsToTry) {
+          try {
+            const response = await ai.models.generateContent({
+              model: modelName,
+              contents,
+              config: {
+                systemInstruction,
+              },
+            });
+            responseText = response.text?.trim();
+            if (responseText) break;
+          } catch (err: unknown) {
+            if (!primaryError) {
+              primaryError = err;
+            }
+            const errMsg = err instanceof Error ? err.message : String(err);
+            const errStatus =
+              typeof err === 'object' && err !== null && 'status' in err
+                ? Number((err as { status?: unknown }).status)
+                : undefined;
+
+            const isAuthError =
+              errStatus === 401 ||
+              errStatus === 403 ||
+              errMsg.includes('API_KEY_INVALID') ||
+              errMsg.includes('API key not valid') ||
+              errMsg.includes('PERMISSION_DENIED');
+
+            if (isAuthError) {
+              throw err;
+            }
           }
-          const errMsg = err instanceof Error ? err.message : String(err);
-          const errStatus =
-            typeof err === 'object' && err !== null && 'status' in err
-              ? Number((err as { status?: unknown }).status)
-              : undefined;
+        }
 
-          const isAuthError =
-            errStatus === 401 ||
-            errStatus === 403 ||
-            errMsg.includes('API_KEY_INVALID') ||
-            errMsg.includes('API key not valid') ||
-            errMsg.includes('PERMISSION_DENIED');
-
-          if (isAuthError) {
-            throw err;
-          }
+        if (!responseText && primaryError) {
+          throw primaryError;
         }
       }
 
       if (!responseText) {
-        if (primaryError) {
-          throw primaryError;
-        }
         res.status(502).json({
-          error: 'El servicio de Gemini no devolvió contenido textual en esta respuesta.',
+          error: `El servicio de ${provider === 'cloudflare' ? 'Cloudflare Workers AI' : 'Gemini'} no devolvió contenido textual en esta respuesta.`,
         });
         return;
       }
@@ -875,11 +890,61 @@ async function startServer() {
         typeof err === 'object' && err !== null && 'status' in err
           ? Number((err as { status?: unknown }).status)
           : undefined;
+      const configuredProvider = process.env.AI_PROVIDER?.trim().toLowerCase() || 'gemini';
+      const providerName = configuredProvider === 'cloudflare' ? 'Cloudflare Workers AI' : 'Gemini';
+
+      if (errorMessage === 'INVALID_ASSISTANT_PROVIDER') {
+        res.status(503).json({
+          error: 'AI_PROVIDER debe tener el valor "gemini" o "cloudflare".',
+        });
+        return;
+      }
+
+      if (errorMessage === 'MISSING_CLOUDFLARE_ACCOUNT_ID') {
+        res.status(503).json({
+          error: 'Falta configurar CLOUDFLARE_ACCOUNT_ID en el entorno de Render.',
+        });
+        return;
+      }
+
+      if (errorMessage === 'MISSING_CLOUDFLARE_API_TOKEN') {
+        res.status(503).json({
+          error: 'Falta configurar CLOUDFLARE_API_TOKEN como secreto en Render.',
+        });
+        return;
+      }
 
       if (errorMessage === 'MISSING_GEMINI_API_KEY') {
         res.status(503).json({
           error:
             'No se ha configurado GEMINI_API_KEY en el entorno del servidor. Configure la clave en el panel Settings > Secrets para habilitar el Asistente IA.',
+        });
+        return;
+      }
+
+      if (configuredProvider === 'cloudflare') {
+        if (errorStatus === 401 || errorStatus === 403) {
+          res.status(403).json({
+            error: 'Cloudflare rechazó el token o no tiene permiso para Workers AI. Verifique la configuración en Render.',
+          });
+          return;
+        }
+        if (errorStatus === 429) {
+          res.status(429).json({
+            error: 'Cloudflare Workers AI alcanzó su cuota o límite temporal. Revise la cuota e intente más tarde.',
+          });
+          return;
+        }
+        if (errorStatus !== undefined && errorStatus >= 500) {
+          console.error('[assistant/chat] Cloudflare Workers AI API error:', errorMessage);
+          res.status(503).json({
+            error: 'Cloudflare Workers AI no está disponible temporalmente. Intente nuevamente en unos instantes.',
+          });
+          return;
+        }
+        console.error('[assistant/chat] Cloudflare Workers AI error:', errorMessage);
+        res.status(502).json({
+          error: 'Cloudflare Workers AI no pudo procesar la solicitud.',
         });
         return;
       }
@@ -924,7 +989,7 @@ async function startServer() {
       console.error('[assistant/chat] Error:', errorStatus, errorMessage);
       res.status(500).json({
         error:
-          'Ocurrió un error inesperado al comunicarse con el servicio de Gemini. Intente nuevamente en unos instantes.',
+          `Ocurrió un error inesperado al comunicarse con ${providerName}. Intente nuevamente en unos instantes.`,
       });
     }
   });

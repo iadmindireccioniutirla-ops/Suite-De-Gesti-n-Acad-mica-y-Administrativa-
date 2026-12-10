@@ -80,20 +80,14 @@ sustituye los límites y controles de uso del proveedor elegido. La clave debe
 guardarse como secreto en Render, nunca en GitHub ni en variables `VITE_*`. No
 envíes al asistente nombres, cédulas, calificaciones, expedientes ni otros datos
 personales o confidenciales.
-El asistente usa Gemini por defecto (`AI_PROVIDER=gemini`) y también permite
-configurar Groq (`AI_PROVIDER=groq`) o Cloudflare Workers AI
-(`AI_PROVIDER=cloudflare`). Para Groq, configura `GROQ_API_KEY` y, opcionalmente,
-`GROQ_MODEL`; el modelo predeterminado es `llama-3.3-70b-versatile`. Para
-Cloudflare, configura `CLOUDFLARE_ACCOUNT_ID` y `CLOUDFLARE_API_TOKEN`; el modelo
-predeterminado es `@cf/meta/llama-3.1-8b-instruct`, y se puede cambiar con
-`CLOUDFLARE_MODEL`. Las cuotas y disponibilidad dependen del proveedor y de su
-plan. Las claves deben guardarse como secretos en el servidor.
+El asistente de Render usa Cloudflare Workers AI (`AI_PROVIDER=cloudflare`).
+Configura `CLOUDFLARE_ACCOUNT_ID` y `CLOUDFLARE_API_TOKEN` como variables del
+servicio (el token debe ser secreto). El modelo predeterminado es
+`@cf/meta/llama-3.1-8b-instruct` y se puede cambiar con `CLOUDFLARE_MODEL`.
+Gemini sigue disponible si `AI_PROVIDER=gemini`, con `GEMINI_API_KEY`. Las cuotas
+y disponibilidad dependen del proveedor y de su plan.
 
-Con Gemini, el asistente usa primero la Interactions API oficial de Google GenAI
-con `store=false`, recurre a `generateContent` si el proyecto o modelo no admite
-esa operación y, ante una indisponibilidad 503, prueba Gemini 3.8 Flash y luego
-Gemini 3.5 Flash-Lite. La conversación se envía al proveedor configurado para
-generar la respuesta.
+La conversación se envía al proveedor configurado para generar la respuesta.
 
 ## Datos y privacidad
 
@@ -113,10 +107,10 @@ antes de emitir comunicaciones oficiales.
 
 ## Configuración del asistente
 
-Configura `AI_PROVIDER` como `gemini`, `groq` o `cloudflare` en el entorno del
-servidor y agrega las credenciales correspondientes. Para Cloudflare, el Account
-ID y el API Token se configuran como `CLOUDFLARE_ACCOUNT_ID` y
-`CLOUDFLARE_API_TOKEN`. No incluyas credenciales en el código fuente ni en
+Configura `AI_PROVIDER` como `cloudflare` o `gemini` y agrega las credenciales
+correspondientes. Render selecciona Cloudflare Workers AI. Su Account ID y API
+Token se configuran como `CLOUDFLARE_ACCOUNT_ID` y `CLOUDFLARE_API_TOKEN`; guarda
+el token como secreto. No incluyas credenciales en el código fuente ni en
 variables `VITE_*`, que pueden quedar expuestas en el navegador.
 
 ## Inicio de sesión y datos de Control de Estudios

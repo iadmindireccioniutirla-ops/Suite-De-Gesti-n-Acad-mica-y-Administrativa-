@@ -16,6 +16,11 @@ import {
   requiresInstitutionInvoice,
 } from './controlStudies';
 import { parseSharedSecretariatWorkspace } from './secretariatWorkspace';
+import {
+  generateWithCloudflare,
+  getAssistantProvider,
+  getCloudflareCredentials,
+} from './assistantProvider';
 
 describe('signed application state', () => {
   it('accepts a payload with its original signature', () => {
@@ -156,6 +161,64 @@ describe('Secretaría shared workspace validation', () => {
 
     assert.ok('workspace' in parseSharedSecretariatWorkspace(validWorkspace));
     assert.ok('error' in parseSharedSecretariatWorkspace(invalidWorkspace));
+  });
+});
+
+describe('Cloudflare Workers AI provider', () => {
+  it('selects the configured provider and requires Cloudflare credentials', () => {
+    assert.equal(getAssistantProvider(' cloudflare '), 'cloudflare');
+    assert.equal(getAssistantProvider('gemini'), 'gemini');
+    assert.throws(() => getAssistantProvider('unsupported'), /INVALID_ASSISTANT_PROVIDER/);
+    assert.deepEqual(
+      getCloudflareCredentials({
+        CLOUDFLARE_ACCOUNT_ID: ' account-id ',
+        CLOUDFLARE_API_TOKEN: ' token ',
+      }),
+      { accountId: 'account-id', apiToken: 'token' },
+    );
+    assert.throws(() => getCloudflareCredentials({}), /MISSING_CLOUDFLARE_ACCOUNT_ID/);
+  });
+
+  it('sends the area instruction and sanitized chat history to Workers AI', async () => {
+    const previousFetch = globalThis.fetch;
+    let requestUrl = '';
+    let requestInit: RequestInit | undefined;
+    globalThis.fetch = async (input, init) => {
+      requestUrl = String(input);
+      requestInit = init;
+      return new Response(JSON.stringify({ result: { response: '  Respuesta de prueba  ' } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    try {
+      const reply = await generateWithCloudflare(
+        'account/segment',
+        'test-token',
+        'Instrucción de Control de Estudios',
+        [{ role: 'model', text: 'Respuesta anterior' }],
+        'Consulta actual',
+        {},
+      );
+      const requestBody = JSON.parse(String(requestInit?.body)) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+
+      assert.equal(reply, 'Respuesta de prueba');
+      assert.equal(
+        requestUrl,
+        'https://api.cloudflare.com/client/v4/accounts/account%2Fsegment/ai/run/@cf/meta/llama-3.1-8b-instruct',
+      );
+      assert.equal(new Headers(requestInit?.headers).get('Authorization'), 'Bearer test-token');
+      assert.deepEqual(requestBody.messages, [
+        { role: 'system', content: 'Instrucción de Control de Estudios' },
+        { role: 'assistant', content: 'Respuesta anterior' },
+        { role: 'user', content: 'Consulta actual' },
+      ]);
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
   });
 });
 
