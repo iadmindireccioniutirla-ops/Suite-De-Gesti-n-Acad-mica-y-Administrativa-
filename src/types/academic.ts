@@ -111,3 +111,18 @@ export interface ChatMessage {
   timestamp: string;
   error?: boolean;
 }
+
+export type WorkspaceRole =
+  | 'direccion'
+  | 'coordinacion'
+  | 'control_estudios'
+  | 'secretaria'
+  | 'admin';
+
+export interface MailComposeDraft {
+  to: string;
+  cc?: string;
+  subject: string;
+  body: string;
+  attachmentName?: string;
+}
