@@ -5,6 +5,7 @@ import {
   FileText,
   GraduationCap,
   LayoutDashboard,
+  LogOut,
   Menu,
   RotateCcw,
   Sparkles,
@@ -16,6 +17,7 @@ import { ControlStudyModule } from './components/ControlStudyModule';
 import { DashboardModule } from './components/DashboardModule';
 import { DocumentsModule } from './components/DocumentsModule';
 import { InstitutionalLogo } from './components/InstitutionalMedia';
+import { LoginScreen } from './components/LoginScreen';
 import { SchedulesModule } from './components/SchedulesModule';
 import {
   DEFAULT_QUARTER,
@@ -27,17 +29,24 @@ import {
 } from './data/initialData';
 import { SCHEDULE_DATA } from './data/iutirlaData';
 import type {
+  AssistantArea,
   BulletinNotice,
   CalendarMilestone,
-  AssistantArea,
   ChatMessage,
   ModuleId,
   OfficialDocumentDraft,
   ScheduleEntry,
   Specialty,
   StudentProcedure,
+  WorkspaceRole,
 } from './types/academic';
 import { detectScheduleConflicts } from './utils/scheduleConflicts';
+
+interface SessionState {
+  email: string;
+  expiresAt: number;
+  roles: WorkspaceRole[];
+}
 
 const STORAGE_KEYS = {
   schedules: 'iutirla_pzo_schedules_v1',
@@ -47,6 +56,7 @@ const STORAGE_KEYS = {
   chat: 'iutirla_pzo_chat_v1',
   controlStudyChat: 'iutirla_pzo_chat_control_study_v1',
   assistantArea: 'iutirla_pzo_assistant_area_v1',
+  session: 'iutirla_pzo_session_v1',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -57,6 +67,29 @@ function readStorage<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function readValidSession(): SessionState | null {
+  const saved = readStorage<SessionState | null>(STORAGE_KEYS.session, null);
+  if (!saved || typeof saved.email !== 'string' || typeof saved.expiresAt !== 'number') {
+    return null;
+  }
+  if (Date.now() >= saved.expiresAt) {
+    try {
+      window.localStorage.removeItem(STORAGE_KEYS.session);
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  }
+  return saved;
+}
+
+function mapRolesToAssistantArea(roles: WorkspaceRole[]): AssistantArea {
+  if (roles.some((role) => role === 'control-studies' || role === 'control_estudios')) {
+    return 'control_estudios';
+  }
+  return 'direccion';
 }
 
 const DEFAULT_DRAFT: OfficialDocumentDraft = {
@@ -78,6 +111,9 @@ const NAV_ITEMS: Array<{
 ];
 
 export default function App() {
+  const [session, setSession] = useState<SessionState | null>(() => readValidSession());
+  const [loginError, setLoginError] = useState<string | null>(null);
+
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [assistantArea, setAssistantArea] = useState<AssistantArea>(() =>
@@ -107,6 +143,33 @@ export default function App() {
   const [scheduleSpecialtyFilter, setScheduleSpecialtyFilter] = useState<
     Specialty | 'Todas'
   >('Todas');
+
+  useEffect(() => {
+    try {
+      if (session) {
+        window.localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(session));
+      } else {
+        window.localStorage.removeItem(STORAGE_KEYS.session);
+      }
+    } catch {
+      // ignore storage quota issues
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (!session) return;
+    const remainingMs = session.expiresAt - Date.now();
+    if (remainingMs <= 0) {
+      setSession(null);
+      setLoginError('Su sesión expiró. Inicie sesión nuevamente.');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSession(null);
+      setLoginError('Su sesión expiró. Inicie sesión nuevamente.');
+    }, remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [session]);
 
   useEffect(() => {
     try {
@@ -199,6 +262,27 @@ export default function App() {
       workspaceContext,
     ].join('\n');
   }, [assistantArea, workspaceContext]);
+
+  const handleAuthenticated = (email: string, expiresAt: number, roles: WorkspaceRole[]) => {
+    const mappedArea = mapRolesToAssistantArea(roles);
+    setSession({ email, expiresAt, roles });
+    setLoginError(null);
+    setAssistantArea(mappedArea);
+    setChatMessages(
+      readStorage(
+        mappedArea === 'control_estudios'
+          ? STORAGE_KEYS.controlStudyChat
+          : STORAGE_KEYS.chat,
+        [],
+      ),
+    );
+    setActiveModule(mappedArea === 'control_estudios' ? 'control-study' : 'dashboard');
+  };
+
+  const handleLogout = () => {
+    setSession(null);
+    setMobileMenuOpen(false);
+  };
 
   const handleNavigate = (module: ModuleId) => {
     if (module !== 'schedules') {
@@ -300,6 +384,10 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
     setDocDraft(DEFAULT_DRAFT);
   };
 
+  if (!session) {
+    return <LoginScreen initialError={loginError} onAuthenticated={handleAuthenticated} />;
+  }
+
   const currentNavLabel =
     NAV_ITEMS.find((item) => item.id === activeModule)?.label ?? 'Panel Principal';
 
@@ -329,7 +417,7 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
                   IUTIRLA · Puerto Ordaz
                 </p>
                 <p className="text-[11px] text-slate-500 truncate">
-                  Dirección y Coordinación
+                  {session.email}
                 </p>
               </div>
             </div>
@@ -393,14 +481,24 @@ Los interesados deberán consignar su expediente completo ante las oficinas corr
             <p>Control de Estudio: Reyes Farías y Jesús Muñoz</p>
             <p>Ciudad Guayana, Estado Bolívar</p>
           </div>
-          <button
-            type="button"
-            onClick={handleResetWorkspaceData}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-100 transition-colors"
-          >
-            <RotateCcw className="w-3 h-3" />
-            Restablecer datos base
-          </button>
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={handleResetWorkspaceData}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-100 transition-colors"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Restablecer datos base
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-[#8B0000] bg-white border border-red-200 rounded-md hover:bg-red-50 transition-colors"
+            >
+              <LogOut className="w-3 h-3" />
+              Cerrar sesión
+            </button>
+          </div>
         </div>
       </aside>
 
